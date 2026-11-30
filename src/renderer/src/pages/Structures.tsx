@@ -2,11 +2,14 @@ import { useEffect, useState } from 'react'
 import type { HarvesterResource, MachineType, MachineTypeInput, Structure, StructureInput, StructureMail, StructureReading } from '@shared/types'
 import {
   attention, type Countdown, forecast, formatHours, KIND_LABEL, KINDS, lotsAfter, lotsByCharacter, lotsComparable, MAX_LOTS, nearlyFull, parseOperateResource,
-  stateLabel, statesFor, type StructureKind, type StructureState, upkeepPerDay, usesPower
+  planetsOf, splitStructures, stateLabel, statesFor, type StructureFilter, type StructureKind, type StructureState, upkeepPerDay, usesPower
 } from '@shared/structures'
 import { api, credits } from '../api'
 
 interface Props { version: number; characters: string[]; onChange: () => void }
+
+const NO_FILTER: StructureFilter = { character: '', kind: '', planet: '' }
+const HEAD = <tr><th>Structure</th><th>Character</th><th>Planet</th><th>State</th><th>Countdowns</th><th /></tr>
 
 const blankType: MachineTypeInput = { name: '', kind: 'harvester', lots: 3, maintPerHour: null, powerPerHour: null, storage: null, efficiency: null }
 
@@ -54,13 +57,21 @@ export default function Structures({ version, characters, onChange }: Props) {
   }, [version])
   const now = useNow()
   const [mails, setMails] = useState<StructureMail[]>([])
+  const [filter, setFilter] = useState<StructureFilter>(NO_FILTER) // not remembered: the tab always opens on everything
+  const [showDeeds, setShowDeeds] = useState(false)
 
   const used = lotsByCharacter(list)
   const people = [...new Set([...list.map((s) => s.character)])].sort((a, b) => a.localeCompare(b))
   const charOptions = [...new Set([...characters, ...people])].sort((a, b) => a.localeCompare(b))
+  const planets = planetsOf(list)
+  const { placed, deeds } = splitStructures(list, filter)
 
   const changeState = async (s: Structure, state: StructureState) => {
     if (!lotsOk(list, { character: s.character, lots: s.lots, state }, s.id)) return
+    if (state === 'packed' && (s.resource || s.planet)) {
+      const ends = [s.resource && `its resource ${s.resource.name} ends (kept in its Resource history)`, s.planet && `its planet (${s.planet}) clears`].filter(Boolean).join(' and ')
+      if (!confirm(`Pack up ${s.name}? ${ends[0]!.toUpperCase()}${ends.slice(1)}. It moves to Deeds.`)) return
+    }
     await api.setStructureState(s.id, state)
     onChange()
   }
@@ -68,6 +79,65 @@ export default function Structures({ version, characters, onChange }: Props) {
     character: charOptions[0] ?? '', typeId: null, name: '', kind: 'harvester', planet: '', notes: '',
     lots: 3, maintPerHour: null, powerPerHour: null, storage: null, efficiency: null, state: 'running'
   })
+
+  /** One structure row, used by the placed table and the Deeds table. */
+  const row = (s: Structure) => {
+    const r = s.lastReading
+    return (
+      <tr key={s.id}>
+        <td>
+          {s.name}
+          <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+            {s.typeName ?? KIND_LABEL[s.kind]}{s.kind !== 'vendor' && ` · ${s.lots} lot${s.lots === 1 ? '' : 's'}`}
+          </div>
+          {s.otherNames.map((n) => (
+            <div key={n} className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+              also matches mail "{n}"{' '}
+              <button className="btn ghost" style={{ padding: '0 6px', fontSize: 11 }} title="Stop matching this name"
+                onClick={async () => { if (confirm(`Stop matching mails named "${n}" to ${s.name}?`)) { await api.removeStructureName(s.id, n); onChange() } }}>✕</button>
+            </div>
+          ))}
+          {s.kind === 'harvester' && (
+            <div style={{ fontSize: 12, marginTop: 2 }}>
+              {s.resource
+                ? <>Extracting {s.resource.name} <span className="muted">({s.resource.type}{s.resource.concentration != null ? `, ${s.resource.concentration}%` : ''})</span></>
+                : <span className="muted">No resource set</span>}
+            </div>
+          )}
+        </td>
+        <td>
+          {s.character}
+          {s.transfers.length > 0 && (
+            <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>from {s.transfers[s.transfers.length - 1]!.from}, {ago(s.transfers[s.transfers.length - 1]!.ts)}</div>
+          )}
+        </td>
+        <td>{s.planet}</td>
+        <td>
+          {statesFor(s.kind).length > 1
+            ? (
+              <select value={s.state} onChange={(e) => changeState(s, e.target.value as StructureState)}>
+                {statesFor(s.kind).map((st) => <option key={st} value={st}>{stateLabel(s.kind, st)}</option>)}
+              </select>
+            )
+            : stateLabel(s.kind, s.state)}
+          <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>since {ago(s.stateSince)}</div>
+        </td>
+        <td>
+          <Countdowns s={s} now={now} />
+          <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>{r ? `last reading ${ago(r.ts)}` : 'no reading yet'}</div>
+        </td>
+        <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+          {s.kind === 'harvester' && <>
+            <button className="btn ghost" onClick={() => setChoosing(s)}>Resource</button>{' '}
+            <button className="btn ghost" disabled={!s.resource} title={s.resource ? '' : 'Set the resource first'} onClick={() => setEmptying(s)}>Empty hopper</button>{' '}
+          </>}
+          <button className="btn ghost" onClick={() => setReading(s)}>Reading</button>{' '}
+          <button className="btn ghost" title="Record a /transferStructure to another character" onClick={() => setTransferring(s)}>Transfer</button>{' '}
+          <button className="btn ghost" onClick={() => setEditing({ ...s })}>Edit</button>
+        </td>
+      </tr>
+    )
+  }
 
   return (
     <>
@@ -129,75 +199,71 @@ export default function Structures({ version, characters, onChange }: Props) {
         </div>
       )}
 
+      {list.length > 0 && (
+        <div className="filters">
+          <label className="charselect">
+            <span className="muted">Character</span>
+            <select value={filter.character} onChange={(e) => setFilter({ ...filter, character: e.target.value })}>
+              <option value="">All</option>
+              {people.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </label>
+          <label className="charselect">
+            <span className="muted">Kind</span>
+            <select value={filter.kind} onChange={(e) => setFilter({ ...filter, kind: e.target.value as StructureKind | '' })}>
+              <option value="">All</option>
+              {KINDS.map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+            </select>
+          </label>
+          <label className="charselect">
+            <span className="muted">Planet</span>
+            <select value={filter.planet} onChange={(e) => setFilter({ ...filter, planet: e.target.value })}>
+              <option value="">All</option>
+              {planets.map((p) => <option key={p} value={p}>{p}</option>)}
+            </select>
+          </label>
+          {(filter.character || filter.kind || filter.planet) && (
+            <button className="btn ghost" onClick={() => setFilter(NO_FILTER)}>Show all</button>
+          )}
+        </div>
+      )}
+
       <div className="panel scroll">
         <table>
-          <thead><tr><th>Structure</th><th>Character</th><th>Planet</th><th>State</th><th>Countdowns</th><th /></tr></thead>
+          <thead>{HEAD}</thead>
           <tbody>
-            {list.map((s) => {
-              const r = s.lastReading
-              return (
-                <tr key={s.id}>
-                  <td>
-                    {s.name}
-                    <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-                      {s.typeName ?? KIND_LABEL[s.kind]}{s.kind !== 'vendor' && ` · ${s.lots} lot${s.lots === 1 ? '' : 's'}`}
-                    </div>
-                    {s.otherNames.map((n) => (
-                      <div key={n} className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-                        also matches mail "{n}"{' '}
-                        <button className="btn ghost" style={{ padding: '0 6px', fontSize: 11 }} title="Stop matching this name"
-                          onClick={async () => { if (confirm(`Stop matching mails named "${n}" to ${s.name}?`)) { await api.removeStructureName(s.id, n); onChange() } }}>✕</button>
-                      </div>
-                    ))}
-                    {s.kind === 'harvester' && (
-                      <div style={{ fontSize: 12, marginTop: 2 }}>
-                        {s.resource
-                          ? <>Extracting {s.resource.name} <span className="muted">({s.resource.type}{s.resource.concentration != null ? `, ${s.resource.concentration}%` : ''})</span></>
-                          : <span className="muted">No resource set</span>}
-                      </div>
-                    )}
-                  </td>
-                  <td>
-                    {s.character}
-                    {s.transfers.length > 0 && (
-                      <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>from {s.transfers[s.transfers.length - 1]!.from}, {ago(s.transfers[s.transfers.length - 1]!.ts)}</div>
-                    )}
-                  </td>
-                  <td>{s.planet}</td>
-                  <td>
-                    {statesFor(s.kind).length > 1
-                      ? (
-                        <select value={s.state} onChange={(e) => changeState(s, e.target.value as StructureState)}>
-                          {statesFor(s.kind).map((st) => <option key={st} value={st}>{stateLabel(s.kind, st)}</option>)}
-                        </select>
-                      )
-                      : stateLabel(s.kind, s.state)}
-                    <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>since {ago(s.stateSince)}</div>
-                  </td>
-                  <td>
-                    <Countdowns s={s} now={now} />
-                    <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>{r ? `last reading ${ago(r.ts)}` : 'no reading yet'}</div>
-                  </td>
-                  <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                    {s.kind === 'harvester' && <>
-                      <button className="btn ghost" onClick={() => setChoosing(s)}>Resource</button>{' '}
-                      <button className="btn ghost" disabled={!s.resource} title={s.resource ? '' : 'Set the resource first'} onClick={() => setEmptying(s)}>Empty hopper</button>{' '}
-                    </>}
-                    <button className="btn ghost" onClick={() => setReading(s)}>Reading</button>{' '}
-                    <button className="btn ghost" title="Record a /transferStructure to another character" onClick={() => setTransferring(s)}>Transfer</button>{' '}
-                    <button className="btn ghost" onClick={() => setEditing({ ...s })}>Edit</button>
-                  </td>
-                </tr>
-              )
-            })}
+            {placed.map(row)}
             {!list.length && (
               <tr><td colSpan={6} className="muted">
                 No structures yet. Save a type first (its fixed stats), then add each harvester, factory, house or vendor you have.
               </td></tr>
             )}
+            {list.length > 0 && !placed.length && (
+              <tr><td colSpan={6} className="muted">No placed structures match these filters.</td></tr>
+            )}
           </tbody>
         </table>
       </div>
+
+      {deeds.length > 0 && <>
+        <div className="row" style={{ justifyContent: 'space-between' }}>
+          <h3>Deeds: packed up ({deeds.length})</h3>
+          <button className="btn ghost" onClick={() => setShowDeeds(!showDeeds)}>{showDeeds ? 'Hide' : 'Show'}</button>
+        </div>
+        {showDeeds && (
+          <div className="panel scroll">
+            <p className="muted" style={{ marginTop: 0 }}>
+              Packed-up structures use no lots and their countdowns are paused. Packing up ended each harvester's resource
+              (it stays in its Resource history) and cleared its planet. To place one again, set it to Running, then fill in
+              its planet (Edit) and resource.
+            </p>
+            <table>
+              <thead>{HEAD}</thead>
+              <tbody>{deeds.map(row)}</tbody>
+            </table>
+          </div>
+        )}
+      </>}
 
       <h3>Saved types</h3>
       <div className="panel scroll">

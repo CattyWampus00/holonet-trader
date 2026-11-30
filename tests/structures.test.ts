@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { attention, DASHBOARD_HOURS, drains, forecast, formatHours, hoursWhere, lotsAfter, lotsComparable, matchStructure, needsAttention, lotsByCharacter, MAX_LOTS, parseOperateResource, resourceItemName, resourceKeyOf, upkeepPerDay } from '../src/shared/structures'
+import { attention, DASHBOARD_HOURS, drains, forecast, formatHours, hoursWhere, lotsAfter, lotsComparable, matchStructure, needsAttention, lotsByCharacter, MAX_LOTS, parseOperateResource, resourceItemName, resourceKeyOf, planetsOf, splitStructures, upkeepPerDay } from '../src/shared/structures'
 
 describe('drains', () => {
   it('follows what the owner confirmed in game', () => {
@@ -224,5 +224,27 @@ describe('houses and vendors (Step 8)', () => {
     ]
     expect(matchStructure(list, { character: 'Testchar', name: '', planet: 'talus', kind: 'vendor', x: 104, y: 97 })).toBe(1)
     expect(matchStructure(list, { character: 'Testchar', name: '', planet: 'talus', kind: 'vendor', x: 150, y: 100 })).toBeNull() // too far, two vendors
+  })
+})
+
+describe('Structures tab filters', () => {
+  const list = [
+    { id: 1, character: 'Testa', kind: 'harvester' as const, planet: 'Yavin', state: 'running' as const },
+    { id: 2, character: 'Testb', kind: 'harvester' as const, planet: 'yavin ', state: 'idle' as const },
+    { id: 3, character: 'Testa', kind: 'factory' as const, planet: 'Talus', state: 'running' as const },
+    { id: 4, character: 'Testa', kind: 'harvester' as const, planet: '', state: 'packed' as const }
+  ]
+  const ids = (r: { placed: { id: number }[]; deeds: { id: number }[] }) => [r.placed.map((s) => s.id), r.deeds.map((s) => s.id)]
+
+  it('puts packed-up structures in deeds', () => {
+    expect(ids(splitStructures(list, { character: '', kind: '', planet: '' }))).toEqual([[1, 2, 3], [4]])
+  })
+  it('filters by character, kind and planet (planet ignores case and spaces)', () => {
+    expect(ids(splitStructures(list, { character: 'Testa', kind: '', planet: '' }))).toEqual([[1, 3], [4]])
+    expect(ids(splitStructures(list, { character: '', kind: 'factory', planet: '' }))).toEqual([[3], []])
+    expect(ids(splitStructures(list, { character: '', kind: '', planet: 'Yavin' }))).toEqual([[1, 2], []])
+  })
+  it('lists placed planets once, A-Z', () => {
+    expect(planetsOf(list)).toEqual(['Talus', 'Yavin'])
   })
 })

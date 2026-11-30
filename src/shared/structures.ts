@@ -296,3 +296,31 @@ export function resourceKeyOf(itemName: string): string | null {
 export function resourceItemName(type: string, name: string): string {
   return `${type.trim()} (${name.trim()})`
 }
+
+/** The Structures tab filters. An empty value means "all". */
+export interface StructureFilter { character: string; kind: StructureKind | ''; planet: string }
+
+/**
+ * Split the list into placed structures and deeds (packed up), each narrowed by the filters. Deeds have no planet
+ * (packing up clears it), so a planet filter leaves them all out.
+ */
+export function splitStructures<T extends { character: string; kind: StructureKind; planet: string; state: StructureState }>(
+  list: T[], f: StructureFilter
+): { placed: T[]; deeds: T[] } {
+  const keep = (s: T) =>
+    (!f.character || s.character === f.character) &&
+    (!f.kind || s.kind === f.kind) &&
+    (!f.planet || s.planet.trim().toLowerCase() === f.planet.toLowerCase())
+  const shown = list.filter(keep)
+  return { placed: shown.filter((s) => usesLots(s.state)), deeds: shown.filter((s) => !usesLots(s.state)) }
+}
+
+/** Planets in use, A-Z, each spelling once (case-insensitive, first spelling wins). */
+export function planetsOf(list: { planet: string; state: StructureState }[]): string[] {
+  const seen = new Map<string, string>()
+  for (const s of list) {
+    const p = s.planet.trim()
+    if (p && usesLots(s.state) && !seen.has(p.toLowerCase())) seen.set(p.toLowerCase(), p)
+  }
+  return [...seen.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+}

@@ -165,6 +165,32 @@ describe('Store structures', () => {
     expect(s.listStructures()[0]).toMatchObject({ state: 'packed', stateSince: 2_000_000_200 })
   })
 
+  it('packing up ends the resource and clears the planet, keeping the history', () => {
+    const s = new Store(':memory:')
+    const id = s.saveStructure(fromType(s.saveMachineType(elite)))
+    s.setHarvesterResource(id, { name: 'Fakeorite', type: 'Iron', concentration: 80 }, 2_000_000_000)
+    s.setStructureState(id, 'idle', 2_000_000_100) // idle keeps both
+    expect(s.listStructures()[0]).toMatchObject({ planet: 'Talus', resource: { name: 'Fakeorite' } })
+    s.setStructureState(id, 'packed', 2_000_000_200)
+    expect(s.listStructures()[0]).toMatchObject({ planet: '', resource: null })
+    expect(s.resourceHistory(id).map((r) => [r.name, r.toTs])).toEqual([['Fakeorite', 2_000_000_200]])
+    s.setStructureState(id, 'running', 2_000_000_300) // placed again: nothing comes back by itself
+    expect(s.listStructures()[0]).toMatchObject({ planet: '', resource: null })
+  })
+
+  it('clears structures that were packed up before the change, once', () => {
+    const s = new Store(':memory:')
+    const id = s.saveStructure(fromType(s.saveMachineType(elite)))
+    s.setHarvesterResource(id, { name: 'Fakeorite', type: 'Iron', concentration: 80 }, 2_000_000_000)
+    // the old behavior: packed up, planet and resource left in place
+    const db = (s as unknown as { db: { prepare(q: string): { run(...a: unknown[]): void } } }).db
+    db.prepare('INSERT INTO structure_states(structure_id,state,ts) VALUES(?,?,?)').run(id, 'packed', 2_000_000_500)
+    db.prepare("DELETE FROM settings WHERE key='packedCleared'").run()
+    ;(s as unknown as { clearOldPackedUp(): void }).clearOldPackedUp()
+    expect(s.listStructures()[0]).toMatchObject({ planet: '', resource: null })
+    expect(s.resourceHistory(id)[0]!.toTs).toBe(2_000_000_500)
+  })
+
   it('keeps a resource history per harvester', () => {
     const s = new Store(':memory:')
     const id = s.saveStructure(fromType(s.saveMachineType(elite)))

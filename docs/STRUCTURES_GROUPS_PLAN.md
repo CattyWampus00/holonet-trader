@@ -1,0 +1,97 @@
+# Structures: groups and bulk changes (plan)
+
+Status: Step 1 DONE (2026-11-30). Steps 2 to 5 not built yet.
+
+## Owner's decisions (2026-11-30)
+
+- **Named sets.** The player makes a set once ("Mineral set"). Each spawn, one form moves the whole set.
+- **Packing up ends the resource and clears the planet.** The resource row keeps its dates in history. The deed goes
+  to a collapsed Deeds section.
+- **A set usually moves all together.** Sometimes a few stay packed, so New spawn has checkboxes. A set is never
+  split across two spawns.
+- **Names are a code plus a number** (`{type} - {code}{n}`). Each character gets a short code, so Add several can
+  suggest the names.
+- Factories were not asked about. Sets are built for harvesters first.
+
+## The problem (owner, 2026-11-30)
+
+- The owner drops harvesters on 3 characters, usually 3 lots each: 9 rows for one machine type, such as Elite Mineral
+  Mining Installation. With every saved type on all 3 characters, that is about 90 rows in one flat list.
+- Every new resource spawn, the same resource has to be typed into 9 harvesters, one by one.
+- Harvesters move planets every 7 to 21 days. Planet is edited 9 times.
+- Packed-up harvesters still show the old resource and planet, and still take space in the list.
+- Adding 9 harvesters means filling the same form 9 times.
+
+## Key idea: a "set" of harvesters that move together
+
+Harvesters that are dropped together on one spawn and packed up together are really one unit. Give them a shared
+**set** (for example "Mineral set": 9 Elite Mineral Mining Installations on 3 characters).
+
+- A set has one planet and one current resource. Each harvester in it still has its own readings, hopper and
+  countdowns (the numbers differ per machine, and mails arrive per machine).
+- Changing the set's planet or resource changes every **placed** harvester in it, in one save. Each one gets its own
+  resource history row, so the history per harvester stays correct.
+- Structures not in a set work exactly as today. Nothing existing has to change.
+
+Database: one new table `structure_sets(id, name, planet, created_ts)` and a column `structures.set_id` (nullable),
+added with the same "add column if missing" pattern as Step 8. No data is moved or deleted.
+
+## What changes on screen
+
+### 1. Grouped list instead of one flat list
+- Rows are grouped by set, then by kind. Each set is a collapsible header:
+  `Mineral set · Yavin · Pehamiv (Conductive Borcarbitic Copper, 90%) · 9 placed`, showing the **soonest**
+  countdown of its members (so a closed group still warns).
+- A filter row: Character, Kind, Planet, and "Show packed up".
+- Structures without a set sit under "Other structures".
+
+### 2. Packed up leaves the list
+- Packing up a harvester **ends its current resource** (with the date, so history keeps it) and clears its planet.
+  A deed has no planet and extracts nothing.
+- Packed-up structures move to a collapsed **Deeds** section at the bottom (like Inventory's Archived section). They
+  take no lots and their countdowns stay paused, as today.
+- **Pack up set** does this for every harvester in a set in one click (asks to confirm first).
+
+### 3. Move a set to a new spawn (the 9-edits-in-one fix)
+A **New spawn** button on the set header opens one form:
+- Planet (once).
+- Resource name, type and concentration (once). The same inventory matching as today's Resource window.
+- Checkboxes for which harvesters go (default: all of the set). Unticked ones stay deeds.
+
+Saving places the ticked harvesters (state Running), sets planet and resource on each, and checks lots per character
+first (the same lots rule as today: it refuses if a character would go over 10).
+
+### 4. Add several at once
+**Add structure** gets "How many" and "Characters". Example: Elite Mineral Mining Installation, 3 each on 3 characters
+creates 9 harvesters, named from a pattern such as `{type} - {initials}{n}`, all in a new or chosen set. Names can be
+changed afterwards; mail matching uses them, so they must match the in-game names.
+
+The suggested number continues after the highest one that character already has for that type: adding 3 more after
+`- XY3` suggests `- XY4` to `- XY6`.
+
+### 5. Quick readings for a set
+A **Readings** button on the set header shows one small row per harvester (maintenance, power, rate, hopper %), so a
+check-in round is one form instead of 9 modals. Empty fields are skipped, as today.
+
+## Build steps (each one ships on its own)
+
+1. **Pack up clears resource and planet; Deeds section; filters.** (DONE 2026-11-30)
+   - Built: `Store.setStructureState(id, 'packed')` ends the open resource row at the pack-up time and clears the planet
+     (`clearPackedUp`). A one-time `clearOldPackedUp` (setting `packedCleared`) does the same for structures packed up
+     before this change, dated at their own pack-up time. `transaction()` now nests (an inner call joins the outer one).
+   - Pure `splitStructures(list, filter)` and `planetsOf(list)` in `src/shared/structures.ts`, with tests.
+   - Structures tab: Character, Kind and Planet filters (not remembered) with Show all; packed-up structures in a
+     collapsed **Deeds** section; picking Packed up asks to confirm and says what ends.
+   - Checked on a scratch copy of real data: the 9 packed-up chemical extractors moved to Deeds with no planet or
+     resource, their old resource kept in history with an end date; the planet filter listed only placed planets;
+     packing up a running harvester asked, ended its resource and moved it to Deeds.
+2. **Sets:** table and column, "Set" field on Edit, grouped list with collapsible headers and soonest countdown.
+3. **New spawn and Pack up set** (bulk planet and resource).
+4. **Add several at once** with name pattern.
+5. **Quick readings for a set.**
+
+Pure rules go in `src/shared/structures.ts` with tests: set summary (soonest countdown, placed count), name pattern,
+lots check for a bulk placement.
+
+## Still open
+- Factories in sets: decide when Step 2 is built.

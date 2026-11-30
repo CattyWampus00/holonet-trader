@@ -70,6 +70,7 @@ export class Store {
     this.migratePowerupUses(path)
     this.addArchivedColumn()
     this.addStructureMailColumns()
+    this.clearOldPackedUp()
     this.rescanIfParserChanged()
   }
 
@@ -159,8 +160,12 @@ export class Store {
     return new Set(rows.map((r) => r.file))
   }
 
+  private txDepth = 0
+  /** Runs fn in one transaction. A transaction inside another just joins the outer one. */
   transaction<T>(fn: () => T): T {
+    if (this.txDepth > 0) return fn()
     this.db.exec('BEGIN')
+    this.txDepth++
     try {
       const out = fn()
       this.db.exec('COMMIT')
@@ -168,6 +173,8 @@ export class Store {
     } catch (e) {
       this.db.exec('ROLLBACK')
       throw e
+    } finally {
+      this.txDepth--
     }
   }
 
@@ -491,7 +498,31 @@ export class Store {
   setStructureState(id: number, state: StructureState, ts = Math.floor(Date.now() / 1000)): void {
     const cur = this.db.prepare('SELECT state FROM structure_states WHERE structure_id=? ORDER BY ts DESC, id DESC LIMIT 1').get(id) as { state: string } | undefined
     if (cur?.state === state) return
-    this.db.prepare('INSERT INTO structure_states(structure_id,state,ts) VALUES(?,?,?)').run(id, state, ts)
+    this.transaction(() => {
+      this.db.prepare('INSERT INTO structure_states(structure_id,state,ts) VALUES(?,?,?)').run(id, state, ts)
+      if (state === 'packed') this.clearPackedUp(id, ts)
+    })
+  }
+
+  /**
+   * A packed-up structure is a deed: it sits on no planet and extracts nothing (owner, 2026-11-30). Its resource
+   * ends at the pack-up time (the row stays in the resource history) and its planet is cleared.
+   */
+  private clearPackedUp(id: number, ts: number): void {
+    this.db.prepare('UPDATE harvester_resources SET to_ts=? WHERE structure_id=? AND to_ts IS NULL').run(ts, id)
+    this.db.prepare("UPDATE structures SET planet='' WHERE id=?").run(id)
+  }
+
+  /** Once: structures packed up before 0.1.14 still show their last planet and resource. Clear them as of their pack-up time. */
+  private clearOldPackedUp(): void {
+    if (this.getSetting('packedCleared') === '1') return
+    const rows = this.db.prepare(`
+      SELECT s.structure_id AS id, s.state, s.ts FROM structure_states s
+      WHERE s.id = (SELECT id FROM structure_states WHERE structure_id=s.structure_id ORDER BY ts DESC, id DESC LIMIT 1)`).all() as { id: number; state: string; ts: number }[]
+    this.transaction(() => {
+      for (const r of rows) if (r.state === 'packed') this.clearPackedUp(r.id, r.ts)
+      this.setSetting('packedCleared', '1')
+    })
   }
 
   /** State history, oldest first (used by the countdowns in a later step). */
