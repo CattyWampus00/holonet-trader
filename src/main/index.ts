@@ -221,6 +221,7 @@ function registerIpc() {
   ipcMain.handle('machineTypes:delete', (_e, id: number) => store.deleteMachineType(id))
   ipcMain.handle('structures:list', () => store.listStructures())
   ipcMain.handle('structures:save', (_e, s) => store.saveStructure(s))
+  ipcMain.handle('sets:rename', (_e, id: number, name: string) => store.renameSet(id, name))
   ipcMain.handle('structures:delete', (_e, id: number) => store.deleteStructure(id))
   ipcMain.handle('structures:setState', (_e, id: number, state: unknown) => {
     if (state === 'running' || state === 'idle' || state === 'packed') store.setStructureState(id, state)

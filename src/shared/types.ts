@@ -220,6 +220,9 @@ export interface Structure {
   otherNames: string[]
   /** /transferStructure history (entered by hand), oldest first. `character` is always the current owner. */
   transfers: { from: string; to: string; ts: number }[]
+  /** The set it belongs to (harvesters that move together, see docs/STRUCTURES_GROUPS_PLAN.md), or null. */
+  setId: number | null
+  setName: string | null
   /** State history, oldest first. */
   history: { state: import('./structures').StructureState; ts: number }[]
   /** The newest reading of each number (a reading may leave some empty), used by the countdowns. */
@@ -231,8 +234,10 @@ export interface Structure {
     items: import('./structures').Stamped | null
   }
 }
-export type StructureInput = Omit<Structure, 'id' | 'typeName' | 'state' | 'stateSince' | 'lastReading' | 'resource' | 'otherNames' | 'transfers' | 'history' | 'latest' | 'x' | 'y'> & {
+export type StructureInput = Omit<Structure, 'id' | 'typeName' | 'state' | 'stateSince' | 'lastReading' | 'resource' | 'otherNames' | 'transfers' | 'history' | 'latest' | 'x' | 'y' | 'setId' | 'setName'> & {
   id?: number
+  /** The set to put it in, by name: a new name makes a new set, empty or missing means no set. */
+  setName?: string | null
   /** Optional spot (x, y as the game shows them). */
   x?: number | null
   y?: number | null

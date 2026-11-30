@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { attention, DASHBOARD_HOURS, drains, forecast, formatHours, hoursWhere, lotsAfter, lotsComparable, matchStructure, needsAttention, lotsByCharacter, MAX_LOTS, parseOperateResource, resourceItemName, resourceKeyOf, planetsOf, splitStructures, upkeepPerDay } from '../src/shared/structures'
+import { attention, DASHBOARD_HOURS, drains, forecast, formatHours, hoursWhere, lotsAfter, lotsComparable, matchStructure, needsAttention, lotsByCharacter, MAX_LOTS, parseOperateResource, resourceItemName, resourceKeyOf, groupBySet, planetsOf, setSummary, splitStructures, upkeepPerDay } from '../src/shared/structures'
 
 describe('drains', () => {
   it('follows what the owner confirmed in game', () => {
@@ -246,5 +246,30 @@ describe('Structures tab filters', () => {
   })
   it('lists placed planets once, A-Z', () => {
     expect(planetsOf(list)).toEqual(['Talus', 'Yavin'])
+  })
+})
+
+describe('sets (groups plan, Step 2)', () => {
+  const m = (id: number, setId: number | null, setName: string | null) => ({ id, setId, setName })
+  it('groups by set, sets A-Z, no set last, keeping order inside', () => {
+    const g = groupBySet([m(1, 2, 'mineral'), m(2, null, null), m(3, 1, 'Chemical'), m(4, 2, 'mineral')])
+    expect(g.map((x) => [x.setId, x.name, x.members.map((s) => s.id)])).toEqual([[1, 'Chemical', [3]], [2, 'mineral', [1, 4]], [null, '', [2]]])
+    expect(groupBySet([m(1, null, null)])).toHaveLength(1)
+    expect(groupBySet([])).toEqual([])
+  })
+
+  it('sums up planets, resources and the soonest countdown', () => {
+    const now = 2_000_000_000
+    const h = (id: number, planet: string, res: string | null, hopperPct: number | null) => ({
+      id, name: `H${id}`, character: 'Testa', planet, resource: res ? { name: res } : null,
+      kind: 'harvester' as const, maintPerHour: 78, powerPerHour: 165, storage: 100_000,
+      history: [{ state: 'running' as const, ts: now - 3600 }],
+      latest: { maint: null, power: null, rate: hopperPct == null ? null : { value: 1000 / 60, ts: now }, hopper: hopperPct == null ? null : { value: hopperPct, ts: now } }
+    })
+    const sum = setSummary([h(1, 'Yavin', 'Fakeorite', 10), h(2, 'yavin', 'fakeorite', 95), h(3, 'Talus', null, null)], now)
+    expect(sum.planets).toEqual(['Yavin', 'Talus'])
+    expect(sum.resources).toEqual(['Fakeorite'])
+    expect(sum.soonest).toMatchObject({ name: 'H2', what: 'hopper' })
+    expect(setSummary([h(1, 'Yavin', 'Fakeorite', null)], now).soonest).toBeNull()
   })
 })

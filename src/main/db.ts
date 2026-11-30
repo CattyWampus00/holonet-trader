@@ -70,6 +70,7 @@ export class Store {
     this.migratePowerupUses(path)
     this.addArchivedColumn()
     this.addStructureMailColumns()
+    this.addSets()
     this.clearOldPackedUp()
     this.rescanIfParserChanged()
   }
@@ -433,10 +434,10 @@ export class Store {
 
   listStructures(): Structure[] {
     const rows = this.db
-      .prepare(`SELECT s.*, t.name AS type_name,
+      .prepare(`SELECT s.*, t.name AS type_name, ss.name AS set_name,
                   (SELECT state FROM structure_states WHERE structure_id = s.id ORDER BY ts DESC, id DESC LIMIT 1) AS state,
                   (SELECT ts FROM structure_states WHERE structure_id = s.id ORDER BY ts DESC, id DESC LIMIT 1) AS state_since
-                FROM structures s LEFT JOIN machine_types t ON t.id = s.type_id
+                FROM structures s LEFT JOIN machine_types t ON t.id = s.type_id LEFT JOIN structure_sets ss ON ss.id = s.set_id
                 ORDER BY s.character COLLATE NOCASE, s.name COLLATE NOCASE`)
       .all() as Record<string, unknown>[]
     const lastReading = this.db.prepare('SELECT * FROM structure_readings WHERE structure_id=? ORDER BY ts DESC, id DESC LIMIT 1')
@@ -447,6 +448,7 @@ export class Store {
         name: r.name as string, kind: r.kind as StructureKind, planet: r.planet as string, notes: r.notes as string, lots: r.lots as number,
         maintPerHour: num(r.maint_per_hour), powerPerHour: num(r.power_per_hour), storage: num(r.storage), efficiency: num(r.efficiency),
         x: num(r.x), y: num(r.y),
+        setId: num(r.set_id), setName: (r.set_name as string | null) ?? null,
         state: ((r.state as StructureState | null) ?? 'packed'), stateSince: (r.state_since as number | null) ?? (r.created_ts as number),
         lastReading: rd
           ? { ts: rd.ts as number, surplusMaint: num(rd.surplus_maint), surplusPower: num(rd.surplus_power), extractionRate: num(rd.extraction_rate), hopperPct: num(rd.hopper_pct), items: num(rd.items) }
@@ -475,6 +477,16 @@ export class Store {
 
   /** Create or edit a structure. A new one starts in `s.state` (default Running). */
   saveStructure(s: StructureInput): number {
+    return this.transaction(() => {
+      const id = this.saveStructureRow(s)
+      // An old client that sends no setName leaves the set alone.
+      if (s.setName !== undefined) this.db.prepare('UPDATE structures SET set_id=? WHERE id=?').run(this.setIdFor(s.setName), id)
+      this.dropEmptySets()
+      return id
+    })
+  }
+
+  private saveStructureRow(s: StructureInput): number {
     const vals = [s.character.trim(), s.typeId, s.name.trim(), s.kind, s.planet.trim(), s.notes, s.lots, s.maintPerHour, s.powerPerHour, s.storage, s.efficiency, s.x ?? null, s.y ?? null] as const
     if (s.id) {
       this.db.prepare(`UPDATE structures SET character=?, type_id=?, name=?, kind=?, planet=?, notes=?, lots=?, maint_per_hour=?, power_per_hour=?,
@@ -491,7 +503,10 @@ export class Store {
   }
 
   deleteStructure(id: number): void {
-    this.db.prepare('DELETE FROM structures WHERE id=?').run(id)
+    this.transaction(() => {
+      this.db.prepare('DELETE FROM structures WHERE id=?').run(id)
+      this.dropEmptySets()
+    })
   }
 
   /** Record a state change with the time it happened. Saving the state it is already in does nothing. */
@@ -511,6 +526,39 @@ export class Store {
   private clearPackedUp(id: number, ts: number): void {
     this.db.prepare('UPDATE harvester_resources SET to_ts=? WHERE structure_id=? AND to_ts IS NULL').run(ts, id)
     this.db.prepare("UPDATE structures SET planet='' WHERE id=?").run(id)
+  }
+
+  /** Sets of structures that move together (structures groups plan, Step 2). */
+  private addSets(): void {
+    this.db.exec(`CREATE TABLE IF NOT EXISTS structure_sets(
+      id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, created_ts INTEGER NOT NULL)`)
+    const have = this.db.prepare('PRAGMA table_info(structures)').all() as { name: string }[]
+    if (!have.some((c) => c.name === 'set_id')) {
+      this.db.exec('ALTER TABLE structures ADD COLUMN set_id INTEGER REFERENCES structure_sets(id) ON DELETE SET NULL')
+    }
+  }
+
+  /** The id of the set with this name (any case), made if new. Empty name: null (no set). */
+  private setIdFor(name: string | null | undefined): number | null {
+    const n = (name ?? '').trim()
+    if (!n) return null
+    const r = this.db.prepare('SELECT id FROM structure_sets WHERE name=?').get(n) as { id: number } | undefined
+    if (r) return r.id
+    return Number(this.db.prepare('INSERT INTO structure_sets(name,created_ts) VALUES(?,?)').run(n, Math.floor(Date.now() / 1000)).lastInsertRowid)
+  }
+
+  /** A set with no structures left is gone: sets are only a label shared by their members. */
+  private dropEmptySets(): void {
+    this.db.exec('DELETE FROM structure_sets WHERE id NOT IN (SELECT set_id FROM structures WHERE set_id IS NOT NULL)')
+  }
+
+  /** Rename a set. Refuses a name another set already has (pick that set on each structure instead). */
+  renameSet(id: number, name: string): void {
+    const n = name.trim()
+    if (!n) throw new Error('A set needs a name.')
+    const other = this.db.prepare('SELECT id FROM structure_sets WHERE name=? AND id<>?').get(n, id)
+    if (other) throw new Error(`There is already a set named "${n}".`)
+    this.db.prepare('UPDATE structure_sets SET name=? WHERE id=?').run(n, id)
   }
 
   /** Once: structures packed up before 0.1.14 still show their last planet and resource. Clear them as of their pack-up time. */

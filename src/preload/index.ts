@@ -48,6 +48,7 @@ const api = {
   deleteMachineType: (id: number) => call('machineTypes:delete', id),
   structures: () => call('structures:list'),
   saveStructure: (s: unknown) => call('structures:save', s),
+  renameSet: (id: number, name: string) => call('sets:rename', id, name),
   deleteStructure: (id: number) => call('structures:delete', id),
   setStructureState: (id: number, state: string) => call('structures:setState', id, state),
   addReading: (id: number, r: unknown) => call('structures:reading', id, r),

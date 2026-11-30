@@ -324,3 +324,46 @@ export function planetsOf(list: { planet: string; state: StructureState }[]): st
   }
   return [...seen.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
 }
+
+// ---- sets (structures groups plan, Step 2) ----------------------------------
+
+export interface SetGroup<T> {
+  /** null for the structures that are in no set. */
+  setId: number | null
+  name: string
+  members: T[]
+}
+
+/** Group structures by set: sets A-Z, then the ones in no set last. The order inside a group is kept. */
+export function groupBySet<T extends { setId: number | null; setName: string | null }>(list: T[]): SetGroup<T>[] {
+  const sets = new Map<number, SetGroup<T>>()
+  const none: T[] = []
+  for (const s of list) {
+    if (s.setId == null) { none.push(s); continue }
+    let g = sets.get(s.setId)
+    if (!g) sets.set(s.setId, (g = { setId: s.setId, name: s.setName ?? '', members: [] }))
+    g.members.push(s)
+  }
+  const out = [...sets.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+  return none.length ? [...out, { setId: null, name: '', members: none }] : out
+}
+
+/**
+ * What a set's header shows: its planets and resources (each once; more than one means the set is spread out) and
+ * the member whose countdown runs out first, if one is within a week (so a closed group still warns).
+ */
+export function setSummary(
+  members: (Parameters<typeof needsAttention>[0][number] & { planet: string; resource: { name: string } | null })[],
+  now: number
+): { planets: string[]; resources: string[]; soonest: ReturnType<typeof needsAttention>[number] | null } {
+  const once = (xs: string[]) => {
+    const seen = new Map<string, string>()
+    for (const x of xs.map((v) => v.trim()).filter(Boolean)) if (!seen.has(x.toLowerCase())) seen.set(x.toLowerCase(), x)
+    return [...seen.values()]
+  }
+  return {
+    planets: once(members.map((m) => m.planet)),
+    resources: once(members.map((m) => m.resource?.name ?? '')),
+    soonest: needsAttention(members, now)[0] ?? null
+  }
+}

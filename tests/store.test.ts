@@ -191,6 +191,34 @@ describe('Store structures', () => {
     expect(s.resourceHistory(id)[0]!.toTs).toBe(2_000_000_500)
   })
 
+  it('puts structures in sets by name and drops a set once it is empty', () => {
+    const s = new Store(':memory:')
+    const t = s.saveMachineType(elite)
+    const a = s.saveStructure(fromType(t, { name: 'Ore 1', setName: 'Mineral set' }))
+    const b = s.saveStructure(fromType(t, { name: 'Ore 2', setName: 'mineral SET ' })) // same set, any case
+    const c = s.saveStructure(fromType(t, { name: 'Ore 3' })) // no setName: no set
+    const byId = () => new Map(s.listStructures().map((x) => [x.id, x]))
+    expect(byId().get(a)!.setId).toBe(byId().get(b)!.setId)
+    expect(byId().get(a)!.setName).toBe('Mineral set')
+    expect(byId().get(c)).toMatchObject({ setId: null, setName: null })
+
+    const setId = byId().get(a)!.setId!
+    expect(() => s.renameSet(setId, '')).toThrow()
+    s.saveStructure(fromType(t, { name: 'Ore 3', id: c, setName: 'Other set' }))
+    expect(() => s.renameSet(setId, 'other SET')).toThrow(/already/)
+    s.renameSet(setId, 'Ore field')
+    expect(byId().get(b)!.setName).toBe('Ore field')
+
+    // Editing without a setName leaves the set alone; an empty one takes it out.
+    s.saveStructure({ ...fromType(t, { name: 'Ore 1' }), id: a })
+    expect(byId().get(a)!.setName).toBe('Ore field')
+    s.saveStructure(fromType(t, { name: 'Ore 1', id: a, setName: '' }))
+    s.deleteStructure(b)
+    expect(byId().get(a)!.setId).toBeNull()
+    const db = (s as unknown as { db: { prepare(q: string): { all(): unknown[] } } }).db
+    expect(db.prepare('SELECT name FROM structure_sets').all()).toEqual([{ name: 'Other set' }])
+  })
+
   it('keeps a resource history per harvester', () => {
     const s = new Store(':memory:')
     const id = s.saveStructure(fromType(s.saveMachineType(elite)))

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { HarvesterResource, MachineType, MachineTypeInput, Structure, StructureInput, StructureMail, StructureReading } from '@shared/types'
 import {
   attention, type Countdown, forecast, formatHours, KIND_LABEL, KINDS, lotsAfter, lotsByCharacter, lotsComparable, MAX_LOTS, nearlyFull, parseOperateResource,
-  planetsOf, splitStructures, stateLabel, statesFor, type StructureFilter, type StructureKind, type StructureState, upkeepPerDay, usesPower
+  groupBySet, planetsOf, POOL_LABEL, setSummary, splitStructures, stateLabel, statesFor, type StructureFilter, type StructureKind, type StructureState, upkeepPerDay, usesPower
 } from '@shared/structures'
 import { api, credits } from '../api'
 
@@ -12,6 +12,12 @@ const NO_FILTER: StructureFilter = { character: '', kind: '', planet: '' }
 const HEAD = <tr><th>Structure</th><th>Character</th><th>Planet</th><th>State</th><th>Countdowns</th><th /></tr>
 
 const blankType: MachineTypeInput = { name: '', kind: 'harvester', lots: 3, maintPerHour: null, powerPerHour: null, storage: null, efficiency: null }
+
+/** Which set headers are open, remembered on this PC only. Sets start closed; "Not in a set" starts open. */
+const OPEN_KEY = 'structures.openSets'
+function loadOpen(): Record<string, boolean> {
+  try { return JSON.parse(localStorage.getItem(OPEN_KEY) ?? '{}') as Record<string, boolean> } catch { return {} }
+}
 
 /** "3 h ago" style age of a unix time. */
 function ago(ts: number): string {
@@ -65,6 +71,18 @@ export default function Structures({ version, characters, onChange }: Props) {
   const charOptions = [...new Set([...characters, ...people])].sort((a, b) => a.localeCompare(b))
   const planets = planetsOf(list)
   const { placed, deeds } = splitStructures(list, filter)
+  const groups = groupBySet(placed)
+  const setNames = [...new Set(list.map((x) => x.setName).filter((n): n is string => !!n))].sort((a, b) => a.localeCompare(b))
+
+  const [openSets, setOpenSets] = useState(loadOpen)
+  const isOpen = (key: string) => openSets[key] ?? key === 'none'
+  const toggle = (key: string) => setOpenSets((cur) => {
+    const next = { ...cur, [key]: !(cur[key] ?? key === 'none') }
+    try { localStorage.setItem(OPEN_KEY, JSON.stringify(next)) } catch { /* not saved: fine */ }
+    return next
+  })
+  const [renaming, setRenaming] = useState<{ id: number; name: string } | null>(null)
+  const rename = (id: number, name: string) => setRenaming({ id, name })
 
   const changeState = async (s: Structure, state: StructureState) => {
     if (!lotsOk(list, { character: s.character, lots: s.lots, state }, s.id)) return
@@ -76,7 +94,7 @@ export default function Structures({ version, characters, onChange }: Props) {
     onChange()
   }
   const newStructure = (): StructureInput => ({
-    character: charOptions[0] ?? '', typeId: null, name: '', kind: 'harvester', planet: '', notes: '',
+    character: charOptions[0] ?? '', typeId: null, name: '', kind: 'harvester', planet: '', notes: '', setName: '',
     lots: 3, maintPerHour: null, powerPerHour: null, storage: null, efficiency: null, state: 'running'
   })
 
@@ -104,6 +122,7 @@ export default function Structures({ version, characters, onChange }: Props) {
                 : <span className="muted">No resource set</span>}
             </div>
           )}
+          {s.setName && s.state === 'packed' && <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>Set: {s.setName}</div>}
         </td>
         <td>
           {s.character}
@@ -231,8 +250,44 @@ export default function Structures({ version, characters, onChange }: Props) {
       <div className="panel scroll">
         <table>
           <thead>{HEAD}</thead>
+          {groups.map((g) => {
+            const key = g.setId == null ? 'none' : String(g.setId)
+            const open = isOpen(key)
+            // With no sets at all the list looks as it always did: no header.
+            if (g.setId == null && groups.length === 1) return <tbody key={key}>{g.members.map(row)}</tbody>
+            const sum = setSummary(g.members, now)
+            const chars = new Set(g.members.map((m) => m.character)).size
+            return (
+              <tbody key={key}>
+                <tr style={{ background: 'var(--panel2)' }}>
+                  <td colSpan={2}>
+                    <button className="setbtn" aria-expanded={open} onClick={() => toggle(key)}>
+                      <span aria-hidden="true">{open ? '▾ ' : '▸ '}</span>{g.setId == null ? 'Not in a set' : g.name}
+                    </button>
+                    <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+                      {g.members.length} placed · {chars} character{chars === 1 ? '' : 's'}
+                      {sum.resources.length > 0 && <> · {sum.resources.length === 1 ? `Extracting ${sum.resources[0]}` : `${sum.resources.length} resources: ${sum.resources.join(', ')}`}</>}
+                    </div>
+                  </td>
+                  <td>{sum.planets.length > 2 ? `${sum.planets.length} planets` : sum.planets.join(', ')}</td>
+                  <td />
+                  <td>
+                    {sum.soonest && (
+                      <div style={{ fontSize: 13, ...urgencyStyle(sum.soonest.hoursLeft, false) }}>
+                        {POOL_LABEL[sum.soonest.what]}: {formatHours(sum.soonest.hoursLeft)}
+                        <div className="muted" style={{ fontSize: 12 }}>{sum.soonest.name}</div>
+                      </div>
+                    )}
+                  </td>
+                  <td style={{ textAlign: 'right' }}>
+                    {g.setId != null && <button className="btn ghost" onClick={() => rename(g.setId!, g.name)}>Rename</button>}
+                  </td>
+                </tr>
+                {open && g.members.map(row)}
+              </tbody>
+            )
+          })}
           <tbody>
-            {placed.map(row)}
             {!list.length && (
               <tr><td colSpan={6} className="muted">
                 No structures yet. Save a type first (its fixed stats), then add each harvester, factory, house or vendor you have.
@@ -264,6 +319,18 @@ export default function Structures({ version, characters, onChange }: Props) {
           </div>
         )}
       </>}
+
+      {renaming && (
+        <RenameSetModal
+          name={renaming.name}
+          onClose={() => setRenaming(null)}
+          onSave={async (to) => {
+            await api.renameSet(renaming.id, to)
+            setRenaming(null)
+            onChange()
+          }}
+        />
+      )}
 
       <h3>Saved types</h3>
       <div className="panel scroll">
@@ -309,6 +376,7 @@ export default function Structures({ version, characters, onChange }: Props) {
       {editing && (
         <StructureModal
           structure={editing}
+          setNames={setNames}
           types={types}
           characters={charOptions}
           vendorNames={vendorNames.filter((n) => !list.some((x) => x.kind === 'vendor' && x.name.toLowerCase() === n.toLowerCase()))}
@@ -579,8 +647,10 @@ function TypeModal({ type, onClose, onSave, onDelete }: { type: MachineTypeInput
   )
 }
 
-function StructureModal({ structure, types, characters, takenNames, hint, vendorNames, onClose, onSave, onSaveType, onDelete }: {
+function StructureModal({ structure, types, characters, takenNames, hint, vendorNames, setNames, onClose, onSave, onSaveType, onDelete }: {
   structure: StructureInput; types: MachineType[]; characters: string[]
+  /** Existing set names, offered in the Set field. */
+  setNames: string[]
   /** Vendor names from sale mails, offered when adding a vendor. */
   vendorNames: string[]
   /** Lower-case names of the other structures (a duplicate name can't be matched from mail). */
@@ -619,6 +689,13 @@ function StructureModal({ structure, types, characters, takenNames, hint, vendor
         {hint && <div className="muted" style={{ fontSize: 12 }}>{hint}</div>}
         {s.id && <div className="muted" style={{ fontSize: 12 }}>To record a /transferStructure, use Transfer on its row instead (keeps the history).</div>}
         <datalist id="structure-characters">{characters.map((c) => <option key={c} value={c} />)}</datalist>
+        <label>Set (optional)</label>
+        <input list="structure-sets" value={s.setName ?? ''} placeholder="Such as Mineral set" onChange={(e) => setS({ ...s, setName: e.target.value })} />
+        <datalist id="structure-sets">{setNames.map((n) => <option key={n} value={n} />)}</datalist>
+        <div className="muted" style={{ fontSize: 12 }}>
+          Harvesters that are dropped and packed up together. Pick a set or type a new name; leave empty for none. A set
+          with nothing left in it disappears.
+        </div>
         <label>Planet</label>
         <input value={s.planet} onChange={(e) => setS({ ...s, planet: e.target.value })} />
         <div className="row" style={{ gap: 8, flexWrap: 'nowrap' }}>
@@ -790,6 +867,31 @@ function ReadingModal({ structure, onClose, onSave }: { structure: Structure; on
         <div className="row" style={{ marginTop: 16, justifyContent: 'flex-end' }}>
           <button className="btn ghost" onClick={onClose}>Cancel</button>
           <button className="btn" disabled={empty} onClick={() => onSave(r)}>Save reading</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** Rename a set. The main process refuses a name another set has; the message shows here. */
+function RenameSetModal({ name, onClose, onSave }: { name: string; onClose: () => void; onSave: (to: string) => Promise<void> }) {
+  const [to, setTo] = useState(name)
+  const [error, setError] = useState('')
+  const save = async () => {
+    try { await onSave(to.trim()) } catch (e) {
+      setError(String((e as Error).message).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
+    }
+  }
+  return (
+    <div className="modal-back" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <h2>Rename set</h2>
+        <label>Name</label>
+        <input autoFocus value={to} onChange={(e) => { setTo(e.target.value); setError('') }} onKeyDown={(e) => { if (e.key === 'Enter' && to.trim()) void save() }} />
+        {error && <div style={{ fontSize: 12, color: 'var(--bad)', marginTop: 4 }}>{error}</div>}
+        <div className="row" style={{ marginTop: 16, justifyContent: 'flex-end' }}>
+          <button className="btn ghost" onClick={onClose}>Cancel</button>
+          <button className="btn" disabled={!to.trim() || to.trim() === name} onClick={() => void save()}>Save</button>
         </div>
       </div>
     </div>

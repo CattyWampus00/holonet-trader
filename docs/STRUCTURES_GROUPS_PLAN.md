@@ -1,6 +1,6 @@
 # Structures: groups and bulk changes (plan)
 
-Status: Step 1 DONE (2026-11-30). Steps 2 to 5 not built yet.
+Status: Steps 1 and 2 DONE (2026-11-30). Steps 3 to 5 not built yet.
 
 ## Owner's decisions (2026-11-30)
 
@@ -11,7 +11,8 @@ Status: Step 1 DONE (2026-11-30). Steps 2 to 5 not built yet.
   split across two spawns.
 - **Names are a code plus a number** (`{type} - {code}{n}`). Each character gets a short code, so Add several can
   suggest the names.
-- Factories were not asked about. Sets are built for harvesters first.
+- Factories were not asked about. Any kind can be put in a set (it is only a label); the bulk actions in Step 3 are
+  for harvesters.
 
 ## The problem (owner, 2026-11-30)
 
@@ -86,6 +87,23 @@ check-in round is one form instead of 9 modals. Empty fields are skipped, as tod
      resource, their old resource kept in history with an end date; the planet filter listed only placed planets;
      packing up a running harvester asked, ended its resource and moved it to Deeds.
 2. **Sets:** table and column, "Set" field on Edit, grouped list with collapsible headers and soonest countdown.
+   (DONE 2026-11-30)
+   - Built: table `structure_sets(id, name UNIQUE NOCASE, created_ts)` and `structures.set_id` (`addSets`).
+     **Changed from the plan above:** the set has no planet of its own. Planet and resource stay on each structure,
+     and the header shows what its placed members have, so there is one source of truth. Step 3 writes them to every
+     member at once.
+   - `saveStructure` takes `setName`: a known name (any case) joins that set, a new name makes one, empty means none,
+     and a missing `setName` leaves the set alone. A set with no members left is dropped (`dropEmptySets`, also on
+     delete). `renameSet` refuses a name another set has. IPC `sets:rename`.
+   - Pure `groupBySet` (sets A-Z, "Not in a set" last) and `setSummary` (planets, resources, soonest countdown
+     within a week, via `needsAttention`) in `src/shared/structures.ts`, with tests.
+   - Structures tab: each set is a header row (name, placed count, characters, resource, planets, soonest countdown,
+     Rename). Sets start closed and "Not in a set" open; open or closed is remembered on this PC (localStorage
+     `structures.openSets`). With no sets the list looks as before. Deeds rows show their set. Edit has a **Set**
+     field with the existing names offered. Rename is its own small window (Electron has no `prompt()`).
+   - Checked on a scratch copy of real data: 9 mineral harvesters in a set showed one closed header with Yavin,
+     Pehamiv and the soonest Hopper full in red; opening it showed the 9 rows; renaming to another set's name was
+     refused with a message, a new name worked; Edit showed the set and offered both names.
 3. **New spawn and Pack up set** (bulk planet and resource).
 4. **Add several at once** with name pattern.
 5. **Quick readings for a set.**

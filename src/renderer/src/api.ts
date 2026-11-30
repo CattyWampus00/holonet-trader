@@ -74,6 +74,7 @@ export interface Api {
   deleteMachineType(id: number): Promise<void>
   structures(): Promise<Structure[]>
   saveStructure(s: StructureInput): Promise<number>
+  renameSet(id: number, name: string): Promise<void>
   deleteStructure(id: number): Promise<void>
   setStructureState(id: number, state: StructureState): Promise<void>
   addReading(id: number, r: Omit<StructureReading, 'ts'>): Promise<void>

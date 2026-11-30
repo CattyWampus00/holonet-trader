@@ -189,6 +189,8 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* Prices screen: sortable headers and trend labels (colors come only from theme variables) */
 th .sortbtn { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; cursor: pointer; }
 th .sortbtn:hover { color: var(--text); }
+.setbtn { background: none; border: 0; padding: 0; margin: 0; font: inherit; font-weight: 600; color: var(--text); cursor: pointer; }
+.setbtn:hover { color: var(--accent); }
 .small { font-size: 12px; }
 .trend { font-weight: 600; white-space: nowrap; }
 .trend.up { color: var(--good); }
