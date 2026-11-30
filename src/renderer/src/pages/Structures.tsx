@@ -514,7 +514,11 @@ function MailPanel({ mails, list, used, onAdd, onDismiss, onLink, onTransfer }: 
     const s = list.find((x) => x.id === m.structureId)
     return s && m.kind !== 'construction' && s.character.toLowerCase() !== m.character.toLowerCase() ? s : null
   }
+  const [showDismissed, setShowDismissed] = useState(false)
   if (!mails.length) return null
+  const open = mails.filter((m) => !m.dismissed)
+  const dismissedCount = mails.length - open.length
+  const shown = showDismissed ? mails : open
   const newestBuild = new Map<string, number>()
   for (const m of mails) if (m.kind === 'construction' && !newestBuild.has(m.character)) newestBuild.set(m.character, m.id)
   const nameOf = (m: StructureMail) => list.find((s) => s.id === m.structureId)?.name ?? m.name
@@ -541,11 +545,22 @@ function MailPanel({ mails, list, used, onAdd, onDismiss, onLink, onTransfer }: 
   }
   return (
     <>
-      <h3>From your mail</h3>
-      <div className="panel scroll" style={{ marginBottom: 16, maxHeight: 220 }}>
+      <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+        <h3>From your mail{open.length > 0 ? ` (${open.length})` : ''}</h3>
+        <span className="row" style={{ gap: 8 }}>
+          {open.length === 0 && <span className="muted">Nothing new.</span>}
+          {open.length > 1 && <button className="btn ghost" onClick={() => { for (const m of open) onDismiss(m) }}>Dismiss all</button>}
+          {dismissedCount > 0 && (
+            <button className="btn ghost" onClick={() => setShowDismissed(!showDismissed)}>
+              {showDismissed ? 'Hide dismissed' : `Show dismissed (${dismissedCount})`}
+            </button>
+          )}
+        </span>
+      </div>
+      {shown.length > 0 && <div className="panel scroll" style={{ marginBottom: 16, maxHeight: 220 }}>
         <table>
           <tbody>
-            {mails.map((m) => (
+            {shown.map((m) => (
               <tr key={m.id} style={m.dismissed ? { opacity: 0.55 } : undefined}>
                 <td className="muted" style={{ whiteSpace: 'nowrap' }}>{ago(m.ts)}</td>
                 <td>{m.character}</td>
@@ -574,7 +589,7 @@ function MailPanel({ mails, list, used, onAdd, onDismiss, onLink, onTransfer }: 
             ))}
           </tbody>
         </table>
-      </div>
+      </div>}
     </>
   )
 }
