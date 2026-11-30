@@ -39,7 +39,12 @@ Every tab with dates has quick ranges (Today, 7, 30 and 90 days, This year, All 
   - **Sales not matched:** link a sale name to an item once and it is remembered. Ignore names you don't track; they go to the **Ignored** list, where **Un-ignore** brings them back.
   - **Archive** items you won't stock again (like a despawned resource). They leave the warnings but keep their history.
 - **Structures:**
-  - Your harvesters, factories, houses and vendors for each character.
+  - Your harvesters, factories, houses and vendors for each character, with Character, Kind and Planet filters.
+  - **Sets:** harvesters that move together (for example 9 on 3 characters). One **New spawn** form puts the whole
+    set on a new planet and resource, **Pack up** packs it, and **Readings** takes a round of check-ins in one grid.
+    A closed set still shows its soonest countdown.
+  - **Add several** adds many of one saved type at once, with names like `- XY4` that continue your own numbering.
+  - Packed-up structures move to **Deeds**: their resource ends (kept in history) and their planet clears.
   - Countdowns for maintenance, power and a full hopper, and daily upkeep.
   - Each harvester's resource history, and **Empty hopper** to move a harvest into inventory.
   - Structure mails (maintenance empty, factory run finished, construction complete) update them automatically.
