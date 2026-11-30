@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { attention, DASHBOARD_HOURS, drains, forecast, formatHours, hoursWhere, lotsAfter, lotsComparable, matchStructure, needsAttention, lotsByCharacter, MAX_LOTS, parseOperateResource, resourceItemName, resourceKeyOf, groupBySet, planetsOf, setSummary, splitStructures, upkeepPerDay } from '../src/shared/structures'
+import { attention, DASHBOARD_HOURS, drains, forecast, formatHours, hoursWhere, lotsAfter, lotsComparable, matchStructure, needsAttention, lotsByCharacter, MAX_LOTS, parseOperateResource, resourceItemName, resourceKeyOf, groupBySet, lotsIfPlaced, planetsOf, setSummary, splitStructures, upkeepPerDay } from '../src/shared/structures'
 
 describe('drains', () => {
   it('follows what the owner confirmed in game', () => {
@@ -271,5 +271,19 @@ describe('sets (groups plan, Step 2)', () => {
     expect(sum.resources).toEqual(['Fakeorite'])
     expect(sum.soonest).toMatchObject({ name: 'H2', what: 'hopper' })
     expect(setSummary([h(1, 'Yavin', 'Fakeorite', null)], now).soonest).toBeNull()
+  })
+})
+
+describe('lotsIfPlaced (groups plan, Step 3)', () => {
+  const list = [
+    { id: 1, character: 'Testa', lots: 3, state: 'running' as const },
+    { id: 2, character: 'Testa', lots: 3, state: 'packed' as const },
+    { id: 3, character: 'Testa', lots: 5, state: 'running' as const },
+    { id: 4, character: 'Testb', lots: 3, state: 'packed' as const },
+    { id: 5, character: 'Testc', lots: 12, state: 'running' as const }
+  ]
+  it('counts placed ones plus the ones being placed, only for characters the placement touches', () => {
+    expect([...lotsIfPlaced(list, [1, 2, 4])]).toEqual([['Testa', 11], ['Testb', 3]])
+    expect([...lotsIfPlaced(list, [])]).toEqual([])
   })
 })

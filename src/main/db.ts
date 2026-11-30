@@ -470,8 +470,13 @@ export class Store {
 
   /** Newest non-empty value of one reading column, with when it was read. */
   private latestValue(id: number, column: 'surplus_maint' | 'surplus_power' | 'extraction_rate' | 'hopper_pct' | 'items'): { value: number; ts: number } | null {
-    const r = this.db.prepare(`SELECT ${column} AS value, ts FROM structure_readings WHERE structure_id=? AND ${column} IS NOT NULL ORDER BY ts DESC, id DESC LIMIT 1`)
-      .get(id) as { value: number; ts: number } | undefined
+    // The hopper is emptied to pack up and the rate depends on the next spawn, so those two only count from the
+    // latest pack-up on. Maintenance and power stay with the deed (owner, 2026-11-26), so they always count.
+    const since = column === 'hopper_pct' || column === 'extraction_rate'
+      ? (this.db.prepare("SELECT MAX(ts) AS ts FROM structure_states WHERE structure_id=? AND state='packed'").get(id) as { ts: number | null }).ts ?? 0
+      : 0
+    const r = this.db.prepare(`SELECT ${column} AS value, ts FROM structure_readings WHERE structure_id=? AND ${column} IS NOT NULL AND ts>=? ORDER BY ts DESC, id DESC LIMIT 1`)
+      .get(id, since) as { value: number; ts: number } | undefined
     return r ? { value: Number(r.value), ts: r.ts } : null
   }
 
@@ -559,6 +564,42 @@ export class Store {
     const other = this.db.prepare('SELECT id FROM structure_sets WHERE name=? AND id<>?').get(n, id)
     if (other) throw new Error(`There is already a set named "${n}".`)
     this.db.prepare('UPDATE structure_sets SET name=? WHERE id=?').run(n, id)
+  }
+
+  /**
+   * New spawn (groups plan, Step 3): place the chosen members of a set on one planet and, for harvesters, one
+   * resource. Each one is set to Running, gets the planet, and starts the resource (ending the one it had, so every
+   * harvester keeps its own history). Ids that are not in the set are ignored.
+   */
+  newSpawn(setId: number, input: { planet: string; resource: { name: string; type: string; concentration: number | null } | null; ids: number[] },
+    ts = Math.floor(Date.now() / 1000)): number {
+    const members = this.db.prepare('SELECT id, kind FROM structures WHERE set_id=?').all(setId) as { id: number; kind: string }[]
+    const chosen = members.filter((m) => input.ids.includes(m.id))
+    const res = input.resource && input.resource.name.trim() && input.resource.type.trim() ? input.resource : null
+    if (chosen.some((m) => m.kind === 'harvester') && !res) throw new Error('A harvester needs the resource name and type.')
+    this.transaction(() => {
+      for (const m of chosen) {
+        this.setStructureState(m.id, 'running', ts) // first: packing up clears the planet, placing does not
+        this.db.prepare('UPDATE structures SET planet=? WHERE id=?').run(input.planet.trim(), m.id)
+        if (m.kind === 'harvester') this.setHarvesterResource(m.id, res!, ts)
+      }
+    })
+    return chosen.length
+  }
+
+  /** Pack up every placed member of a set at once (each one ends its resource and clears its planet). Returns how many. */
+  packUpSet(setId: number, ts = Math.floor(Date.now() / 1000)): number {
+    const ids = (this.db.prepare('SELECT id FROM structures WHERE set_id=?').all(setId) as { id: number }[]).map((r) => r.id)
+    let n = 0
+    this.transaction(() => {
+      for (const id of ids) {
+        const cur = this.db.prepare('SELECT state FROM structure_states WHERE structure_id=? ORDER BY ts DESC, id DESC LIMIT 1').get(id) as { state: string } | undefined
+        if (cur?.state === 'packed') continue
+        this.setStructureState(id, 'packed', ts)
+        n++
+      }
+    })
+    return n
   }
 
   /** Once: structures packed up before 0.1.14 still show their last planet and resource. Clear them as of their pack-up time. */

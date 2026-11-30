@@ -75,6 +75,10 @@ export interface Api {
   structures(): Promise<Structure[]>
   saveStructure(s: StructureInput): Promise<number>
   renameSet(id: number, name: string): Promise<void>
+  /** Place the chosen members of a set on one planet with one resource. Returns how many were placed. */
+  newSpawn(setId: number, input: { planet: string; resource: { name: string; type: string; concentration: number | null } | null; ids: number[] }): Promise<number>
+  /** Pack up every placed member of a set. Returns how many. */
+  packUpSet(setId: number): Promise<number>
   deleteStructure(id: number): Promise<void>
   setStructureState(id: number, state: StructureState): Promise<void>
   addReading(id: number, r: Omit<StructureReading, 'ts'>): Promise<void>

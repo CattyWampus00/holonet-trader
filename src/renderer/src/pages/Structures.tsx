@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { HarvesterResource, MachineType, MachineTypeInput, Structure, StructureInput, StructureMail, StructureReading } from '@shared/types'
 import {
   attention, type Countdown, forecast, formatHours, KIND_LABEL, KINDS, lotsAfter, lotsByCharacter, lotsComparable, MAX_LOTS, nearlyFull, parseOperateResource,
-  groupBySet, planetsOf, POOL_LABEL, setSummary, splitStructures, stateLabel, statesFor, type StructureFilter, type StructureKind, type StructureState, upkeepPerDay, usesPower
+  groupBySet, lotsIfPlaced, planetsOf, type SetGroup, usesLots, POOL_LABEL, setSummary, splitStructures, stateLabel, statesFor, type StructureFilter, type StructureKind, type StructureState, upkeepPerDay, usesPower
 } from '@shared/structures'
 import { api, credits } from '../api'
 
@@ -71,7 +71,10 @@ export default function Structures({ version, characters, onChange }: Props) {
   const charOptions = [...new Set([...characters, ...people])].sort((a, b) => a.localeCompare(b))
   const planets = planetsOf(list)
   const { placed, deeds } = splitStructures(list, filter)
-  const groups = groupBySet(placed)
+  // Sets whose members are all packed up still get a header, so New spawn can place them again.
+  const groups = groupBySet([...placed, ...deeds]).filter((g) => g.setId != null || g.members.some((m) => usesLots(m.state)))
+  const [spawning, setSpawning] = useState<SetGroup<Structure> | null>(null)
+  const [packing, setPacking] = useState<SetGroup<Structure> | null>(null)
   const setNames = [...new Set(list.map((x) => x.setName).filter((n): n is string => !!n))].sort((a, b) => a.localeCompare(b))
 
   const [openSets, setOpenSets] = useState(loadOpen)
@@ -254,9 +257,11 @@ export default function Structures({ version, characters, onChange }: Props) {
             const key = g.setId == null ? 'none' : String(g.setId)
             const open = isOpen(key)
             // With no sets at all the list looks as it always did: no header.
-            if (g.setId == null && groups.length === 1) return <tbody key={key}>{g.members.map(row)}</tbody>
-            const sum = setSummary(g.members, now)
+            const live = g.members.filter((m) => usesLots(m.state))
+            if (g.setId == null && groups.length === 1) return <tbody key={key}>{live.map(row)}</tbody>
+            const sum = setSummary(live, now)
             const chars = new Set(g.members.map((m) => m.character)).size
+            const packedUp = g.members.length - live.length
             return (
               <tbody key={key}>
                 <tr style={{ background: 'var(--panel2)' }}>
@@ -265,7 +270,7 @@ export default function Structures({ version, characters, onChange }: Props) {
                       <span aria-hidden="true">{open ? '▾ ' : '▸ '}</span>{g.setId == null ? 'Not in a set' : g.name}
                     </button>
                     <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-                      {g.members.length} placed · {chars} character{chars === 1 ? '' : 's'}
+                      {live.length} placed{packedUp > 0 && ` · ${packedUp} packed up`} · {chars} character{chars === 1 ? '' : 's'}
                       {sum.resources.length > 0 && <> · {sum.resources.length === 1 ? `Extracting ${sum.resources[0]}` : `${sum.resources.length} resources: ${sum.resources.join(', ')}`}</>}
                     </div>
                   </td>
@@ -279,11 +284,15 @@ export default function Structures({ version, characters, onChange }: Props) {
                       </div>
                     )}
                   </td>
-                  <td style={{ textAlign: 'right' }}>
-                    {g.setId != null && <button className="btn ghost" onClick={() => rename(g.setId!, g.name)}>Rename</button>}
+                  <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                    {g.setId != null && <>
+                      <button className="btn ghost" title="Place the set on a new planet and resource" onClick={() => setSpawning(g)}>New spawn</button>{' '}
+                      {live.length > 0 && <><button className="btn ghost" title="Pack up every placed structure in the set" onClick={() => setPacking(g)}>Pack up</button>{' '}</>}
+                      <button className="btn ghost" onClick={() => rename(g.setId!, g.name)}>Rename</button>
+                    </>}
                   </td>
                 </tr>
-                {open && g.members.map(row)}
+                {open && live.map(row)}
               </tbody>
             )
           })}
@@ -320,6 +329,34 @@ export default function Structures({ version, characters, onChange }: Props) {
         )}
       </>}
 
+      {spawning && (
+        <NewSpawnModal
+          group={spawning}
+          all={list}
+          planets={planets}
+          onClose={() => setSpawning(null)}
+          onSave={async (input, archiveItemIds) => {
+            const n = await api.newSpawn(spawning.setId!, input)
+            for (const id of archiveItemIds) await api.setArchived(id, true)
+            setSpawning(null)
+            setNotice(`Placed ${n} in ${spawning.name} on ${input.planet.trim()}${input.resource ? `, extracting ${input.resource.name}` : ''}.`)
+            onChange()
+          }}
+        />
+      )}
+      {packing && (
+        <PackUpSetModal
+          group={packing}
+          onClose={() => setPacking(null)}
+          onSave={async (archiveItemIds) => {
+            const n = await api.packUpSet(packing.setId!)
+            for (const id of archiveItemIds) await api.setArchived(id, true)
+            setPacking(null)
+            setNotice(`Packed up ${n} in ${packing.name}. They are under Deeds.`)
+            onChange()
+          }}
+        />
+      )}
       {renaming && (
         <RenameSetModal
           name={renaming.name}
@@ -892,6 +929,179 @@ function RenameSetModal({ name, onClose, onSave }: { name: string; onClose: () =
         <div className="row" style={{ marginTop: 16, justifyContent: 'flex-end' }}>
           <button className="btn ghost" onClick={onClose}>Cancel</button>
           <button className="btn" disabled={!to.trim() || to.trim() === name} onClick={() => void save()}>Save</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+type OldItem = { resource: string; itemId: number; itemName: string }
+
+/** Inventory items of the resources these harvesters extract now (to offer archiving a despawned one), one per resource. */
+function useOldItems(members: Structure[]): OldItem[] {
+  const [items, setItems] = useState<OldItem[]>([])
+  const key = members.map((m) => (m.resource ? m.resource.name.toLowerCase() : '')).join('|')
+  useEffect(() => {
+    const seen = new Map<string, { name: string; type: string }>()
+    for (const m of members) if (m.resource && !seen.has(m.resource.name.toLowerCase())) seen.set(m.resource.name.toLowerCase(), m.resource)
+    Promise.all([...seen.values()].map(async (r) => ({ resource: r.name, ...(await api.resourceTarget(r)) })))
+      .then((all) => setItems(all.filter((x): x is OldItem => x.itemId != null)))
+  }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
+  return items
+}
+
+/** Checkboxes: "Name despawned: archive ..." for each old resource that has an inventory item. */
+function ArchiveChoices({ items, chosen, setChosen }: { items: OldItem[]; chosen: Set<number>; setChosen: (s: Set<number>) => void }) {
+  return <>
+    {items.map((it) => (
+      <label key={it.itemId} style={{ display: 'flex', gap: 8, alignItems: 'center', textTransform: 'none' }}>
+        <input type="checkbox" style={{ width: 'auto' }} checked={chosen.has(it.itemId)} onChange={(e) => {
+          const next = new Set(chosen)
+          if (e.target.checked) next.add(it.itemId); else next.delete(it.itemId)
+          setChosen(next)
+        }} />
+        {it.resource} despawned: archive "{it.itemName}"
+      </label>
+    ))}
+  </>
+}
+
+const ipcMessage = (e: unknown) => String((e as Error).message).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+
+/**
+ * New spawn for a set: one planet and one resource for every ticked member. All members start ticked; untick the
+ * ones that stay packed up (or stay where they are).
+ */
+function NewSpawnModal({ group, all, planets, onClose, onSave }: {
+  group: SetGroup<Structure>; all: Structure[]; planets: string[]; onClose: () => void
+  onSave: (input: { planet: string; resource: { name: string; type: string; concentration: number | null } | null; ids: number[] }, archiveItemIds: number[]) => Promise<void>
+}) {
+  const members = group.members
+  const placedPlanets = [...new Set(members.filter((m) => usesLots(m.state) && m.planet.trim()).map((m) => m.planet.trim()))]
+  const [planet, setPlanet] = useState(placedPlanets.length === 1 ? placedPlanets[0]! : '')
+  const [name, setName] = useState('')
+  const [type, setType] = useState('')
+  const [conc, setConc] = useState<number | null>(null)
+  const [ids, setIds] = useState<Set<number>>(() => new Set(members.map((m) => m.id)))
+  const [target, setTarget] = useState<{ itemId: number | null; itemName: string } | null>(null)
+  const [archive, setArchive] = useState<Set<number>>(new Set())
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const chosen = members.filter((m) => ids.has(m.id))
+  const harvesters = chosen.some((m) => m.kind === 'harvester')
+  // Offer archiving only the old resources of members that are switching to a different one.
+  const oldItems = useOldItems(chosen.filter((m) => m.resource && m.resource.name.toLowerCase() !== name.trim().toLowerCase()))
+  const over = [...lotsIfPlaced(all, [...ids])].filter(([, n]) => n > MAX_LOTS)
+  const overText = over.map(([c, n]) => `${c} would use ${n} / ${MAX_LOTS} lots.`).join(' ')
+
+  useEffect(() => {
+    if (!name.trim() || !type.trim()) return setTarget(null)
+    api.resourceTarget({ name, type }).then(setTarget)
+  }, [name, type])
+
+  const paste = (line: string) => {
+    const p = parseOperateResource(line)
+    if (p) { setName(p.name); setType(p.type) }
+  }
+  const save = async () => {
+    if (over.length && !confirm(`${overText}\nThe game allows ${MAX_LOTS}.\n\nPlace them anyway?`)) return
+    setBusy(true)
+    try {
+      await onSave(
+        { planet, resource: harvesters ? { name: name.trim(), type: type.trim(), concentration: conc } : null, ids: [...ids] },
+        oldItems.filter((it) => archive.has(it.itemId)).map((it) => it.itemId)
+      )
+    } catch (e) {
+      setError(ipcMessage(e))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="modal-back" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxHeight: '90vh', overflowY: 'auto' }}>
+        <h2>New spawn: {group.name}</h2>
+        <label>Planet</label>
+        <input list="spawn-planets" value={planet} onChange={(e) => setPlanet(e.target.value)} autoFocus />
+        <datalist id="spawn-planets">{planets.map((p) => <option key={p} value={p} />)}</datalist>
+        {harvesters && <>
+          <label>Paste the Operate panel line (optional)</label>
+          <input placeholder="Name, a type of Type" onChange={(e) => paste(e.target.value)} />
+          <label>Resource name</label>
+          <input value={name} onChange={(e) => setName(e.target.value)} />
+          <label>Resource type</label>
+          <input value={type} onChange={(e) => setType(e.target.value)} />
+          <NumField label="Concentration % (optional; change one harvester later with its Resource button)" value={conc} onChange={(v) => setConc(v == null ? null : Math.min(100, v))} />
+          {target && (
+            <p className="muted" style={{ margin: '10px 0 0' }}>
+              Hopper empties go to <b>{target.itemName}</b>{target.itemId == null ? ' (a new inventory item)' : ' (already in inventory)'}.
+            </p>
+          )}
+        </>}
+        <label>Which ones go ({chosen.length} of {members.length})</label>
+        <div style={{ maxHeight: 220, overflowY: 'auto' }}>
+          {members.map((m) => (
+            <label key={m.id} style={{ display: 'flex', gap: 8, alignItems: 'center', textTransform: 'none', margin: '2px 0' }}>
+              <input type="checkbox" style={{ width: 'auto' }} checked={ids.has(m.id)} onChange={(e) => {
+                const next = new Set(ids)
+                if (e.target.checked) next.add(m.id); else next.delete(m.id)
+                setIds(next)
+              }} />
+              <span>
+                {m.name}{' '}
+                <span className="muted">· {m.character} · {usesLots(m.state) ? `${stateLabel(m.kind, m.state)}${m.planet ? ` on ${m.planet}` : ''}` : 'packed up'}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+        {over.length > 0 && <div style={{ fontSize: 12, color: 'var(--warn)', marginTop: 4 }}>{overText}</div>}
+        <ArchiveChoices items={oldItems} chosen={archive} setChosen={setArchive} />
+        <p className="muted" style={{ fontSize: 12 }}>
+          Each ticked one is set to Running on this planet{harvesters ? ' with this resource' : ''}. A harvester that had
+          another resource ends it (it stays in its Resource history).
+        </p>
+        {error && <div style={{ fontSize: 12, color: 'var(--bad)' }}>{error}</div>}
+        <div className="row" style={{ marginTop: 16, justifyContent: 'flex-end' }}>
+          <button className="btn ghost" onClick={onClose}>Cancel</button>
+          <button className="btn" disabled={busy || !chosen.length || !planet.trim() || (harvesters && (!name.trim() || !type.trim()))} onClick={() => void save()}>
+            Place {chosen.length}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** Pack up every placed member of a set, with the option to archive the despawned resource in inventory. */
+function PackUpSetModal({ group, onClose, onSave }: { group: SetGroup<Structure>; onClose: () => void; onSave: (archiveItemIds: number[]) => Promise<void> }) {
+  const live = group.members.filter((m) => usesLots(m.state))
+  const oldItems = useOldItems(live)
+  const [archive, setArchive] = useState<Set<number>>(new Set())
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const save = async () => {
+    setBusy(true)
+    try {
+      await onSave(oldItems.filter((it) => archive.has(it.itemId)).map((it) => it.itemId))
+    } catch (e) {
+      setError(ipcMessage(e))
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="modal-back" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <h2>Pack up {group.name}</h2>
+        <p>
+          Packs up all {live.length} placed. Each harvester's resource ends (it stays in its Resource history) and its
+          planet clears. They move to Deeds and use no lots.
+        </p>
+        <ArchiveChoices items={oldItems} chosen={archive} setChosen={setArchive} />
+        {error && <div style={{ fontSize: 12, color: 'var(--bad)' }}>{error}</div>}
+        <div className="row" style={{ marginTop: 16, justifyContent: 'flex-end' }}>
+          <button className="btn ghost" onClick={onClose}>Cancel</button>
+          <button className="btn" disabled={busy} onClick={() => void save()}>Pack up {live.length}</button>
         </div>
       </div>
     </div>

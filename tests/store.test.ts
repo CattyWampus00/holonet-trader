@@ -219,6 +219,32 @@ describe('Store structures', () => {
     expect(db.prepare('SELECT name FROM structure_sets').all()).toEqual([{ name: 'Other set' }])
   })
 
+  it('New spawn places the ticked members of a set with one planet and resource; Pack up packs the set', () => {
+    const s = new Store(':memory:')
+    const t = s.saveMachineType(elite)
+    const a = s.saveStructure(fromType(t, { name: 'Ore 1', setName: 'Ore set', planet: 'Yavin' }))
+    const b = s.saveStructure(fromType(t, { name: 'Ore 2', setName: 'Ore set', character: 'Testb', state: 'packed', planet: '' }))
+    const c = s.saveStructure(fromType(t, { name: 'Ore 3', setName: 'Ore set', state: 'packed', planet: '' }))
+    const other = s.saveStructure(fromType(t, { name: 'Elsewhere' }))
+    s.setHarvesterResource(a, { name: 'Oldium', type: 'Iron', concentration: 70 }, 2_000_000_000)
+    const setId = s.listStructures().find((x) => x.id === a)!.setId!
+    const get = (id: number) => s.listStructures().find((x) => x.id === id)!
+
+    expect(() => s.newSpawn(setId, { planet: 'Lok', resource: null, ids: [a] })).toThrow(/resource/)
+    const n = s.newSpawn(setId, { planet: ' Lok ', resource: { name: 'Fakeorite', type: 'Iron', concentration: 88 }, ids: [a, b, other] }, 2_000_000_100)
+    expect(n).toBe(2) // "other" is not in the set
+    expect(get(a)).toMatchObject({ state: 'running', planet: 'Lok', resource: { name: 'Fakeorite', concentration: 88 } })
+    expect(get(b)).toMatchObject({ state: 'running', planet: 'Lok', resource: { name: 'Fakeorite' } })
+    expect(get(c)).toMatchObject({ state: 'packed', planet: '', resource: null }) // unticked: stays a deed
+    expect(get(other)).toMatchObject({ planet: 'Talus', resource: null })
+    expect(s.resourceHistory(a).map((r) => [r.name, r.toTs])).toEqual([['Fakeorite', null], ['Oldium', 2_000_000_100]])
+
+    expect(s.packUpSet(setId, 2_000_000_200)).toBe(2)
+    expect([get(a), get(b), get(c)].map((x) => [x.state, x.planet, x.resource])).toEqual([['packed', '', null], ['packed', '', null], ['packed', '', null]])
+    expect(s.resourceHistory(b)[0]!.toTs).toBe(2_000_000_200)
+    expect(get(other).state).toBe('running')
+  })
+
   it('keeps a resource history per harvester', () => {
     const s = new Store(':memory:')
     const id = s.saveStructure(fromType(s.saveMachineType(elite)))
@@ -271,6 +297,12 @@ describe('Store structures', () => {
     s.setHarvesterResource(id, { name: 'Fakeorite', type: 'Ore', concentration: null })
     s.emptyHopper(id, 100, 2_000_000_400) // emptying counts as a hopper reading of 0%
     expect(s.listStructures()[0]!.latest.hopper).toEqual({ value: 0, ts: 2_000_000_400 })
+    // After a pack-up, the hopper and rate readings are from the last spawn; maintenance and power stay with the deed.
+    s.setStructureState(id, 'packed', 2_000_000_600)
+    s.setStructureState(id, 'running', 2_000_000_700)
+    expect(s.listStructures()[0]!.latest).toMatchObject({ maint: { value: 60000 }, power: { value: 110847 }, rate: null, hopper: null })
+    s.addReading(id, { surplusMaint: null, surplusPower: null, extractionRate: 30, hopperPct: 5 }, 2_000_000_800)
+    expect(s.listStructures()[0]!.latest).toMatchObject({ rate: { value: 30 }, hopper: { value: 5 } })
     s.deleteStructure(id)
     expect(s.listStructures()).toEqual([])
   })

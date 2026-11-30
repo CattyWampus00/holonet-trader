@@ -367,3 +367,18 @@ export function setSummary(
     soonest: needsAttention(members, now)[0] ?? null
   }
 }
+
+/**
+ * Lots per character if the structures with these ids were placed (New spawn). Only characters the placement
+ * touches are listed, so a character already over the limit for other reasons is not blamed on the spawn.
+ */
+export function lotsIfPlaced(structures: { id: number; character: string; lots: number; state: StructureState }[], ids: number[]): Map<string, number> {
+  const placing = new Set(ids)
+  const touched = new Set(structures.filter((s) => placing.has(s.id)).map((s) => s.character))
+  const out = new Map<string, number>()
+  for (const s of structures) {
+    if (!touched.has(s.character) || !(placing.has(s.id) || usesLots(s.state))) continue
+    out.set(s.character, (out.get(s.character) ?? 0) + s.lots)
+  }
+  return out
+}

@@ -1,6 +1,6 @@
 # Structures: groups and bulk changes (plan)
 
-Status: Steps 1 and 2 DONE (2026-11-30). Steps 3 to 5 not built yet.
+Status: Steps 1 to 3 DONE (2026-11-30). Steps 4 and 5 not built yet.
 
 ## Owner's decisions (2026-11-30)
 
@@ -104,7 +104,26 @@ check-in round is one form instead of 9 modals. Empty fields are skipped, as tod
    - Checked on a scratch copy of real data: 9 mineral harvesters in a set showed one closed header with Yavin,
      Pehamiv and the soonest Hopper full in red; opening it showed the 9 rows; renaming to another set's name was
      refused with a message, a new name worked; Edit showed the set and offered both names.
-3. **New spawn and Pack up set** (bulk planet and resource).
+3. **New spawn and Pack up set** (bulk planet and resource). (DONE 2026-11-30)
+   - Built: `Store.newSpawn(setId, { planet, resource, ids })` sets each ticked member to Running, gives it the planet
+     and (harvesters) starts the resource, ending the old one, so each keeps its own history. Ids outside the set are
+     ignored; a harvester without a resource name and type is refused. `Store.packUpSet(setId)` packs up every
+     placed member (each ends its resource and clears its planet, as in Step 1). IPC `sets:newSpawn`, `sets:packUp`.
+   - Pure `lotsIfPlaced(structures, ids)`: lots per character the placement touches. Over 10 shows a warning in the
+     window and asks to confirm, like a single save.
+   - Every set now has a header, even when all its members are deeds ("0 placed · 9 packed up"), so New spawn can
+     place it again. An open header shows only the placed members; deeds stay in the Deeds section.
+   - **New spawn** window: planet (offered from planets in use; filled in when the set is on one planet), the Operate
+     panel paste line, resource name and type, concentration (optional, one value for all), a checkbox per member
+     (all ticked), and "X despawned: archive ..." for the old resources of members that switch. **Pack up** window:
+     the count, what ends, and the same archive offer.
+   - Found on the way: after a pack-up, the old hopper and rate readings made a just-placed harvester show "Hopper
+     full in 8 h". Now hopper and extraction-rate readings only count from the latest pack-up on (`latestValue`);
+     maintenance and power still carry over, because a deed keeps its surplus.
+   - Checked on a scratch copy of real data: Pack up on a 9-harvester set offered to archive its resource's inventory
+     item and moved all 9 to Deeds; New spawn on a packed-up set warned about lots while the other set was still
+     placed, then placed 8 of 9 on one planet from a pasted Operate line (the unticked one stayed a deed); the
+     header then showed the planet and resource and no stale hopper countdown.
 4. **Add several at once** with name pattern.
 5. **Quick readings for a set.**
 
