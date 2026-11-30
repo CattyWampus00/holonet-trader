@@ -245,6 +245,22 @@ describe('Store structures', () => {
     expect(get(other).state).toBe('running')
   })
 
+  it('adds several at once; running harvesters start the resource; all or nothing', () => {
+    const s = new Store(':memory:')
+    const t = s.saveMachineType(elite)
+    const ids = s.saveStructures([
+      fromType(t, { name: 'Ore - XY1', setName: 'Ore set' }),
+      fromType(t, { name: 'Ore - QX1', character: 'Testb', setName: 'Ore set' }),
+      fromType(t, { name: 'Ore - QX2', character: 'Testb', state: 'packed', planet: '' })
+    ], { name: 'Fakeorite', type: 'Iron', concentration: 75 })
+    const got = s.listStructures().filter((x) => ids.includes(x.id)).map((x) => [x.name, x.state, x.setName, x.resource?.name ?? null])
+    expect(got).toEqual([['Ore - XY1', 'running', 'Ore set', 'Fakeorite'], ['Ore - QX1', 'running', 'Ore set', 'Fakeorite'], ['Ore - QX2', 'packed', null, null]])
+    // A row the database refuses (lots is NOT NULL) rolls back the whole batch.
+    const before = s.listStructures().length
+    expect(() => s.saveStructures([fromType(t, { name: 'Ore - XY2' }), { ...fromType(t, { name: 'Bad' }), lots: undefined as unknown as number }])).toThrow()
+    expect(s.listStructures()).toHaveLength(before)
+  })
+
   it('keeps a resource history per harvester', () => {
     const s = new Store(':memory:')
     const id = s.saveStructure(fromType(s.saveMachineType(elite)))

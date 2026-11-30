@@ -1,6 +1,6 @@
 # Structures: groups and bulk changes (plan)
 
-Status: Steps 1 to 3 DONE (2026-11-30). Steps 4 and 5 not built yet.
+Status: Steps 1 to 4 DONE (2026-11-30). Step 5 not built yet.
 
 ## Owner's decisions (2026-11-30)
 
@@ -124,7 +124,21 @@ check-in round is one form instead of 9 modals. Empty fields are skipped, as tod
      item and moved all 9 to Deeds; New spawn on a packed-up set warned about lots while the other set was still
      placed, then placed 8 of 9 on one planet from a pasted Operate line (the unticked one stayed a deed); the
      header then showed the planet and resource and no stale hopper countdown.
-4. **Add several at once** with name pattern.
+4. **Add several at once** with name pattern. (DONE 2026-11-30)
+   - Built: **Add several** button next to Add structure. One window: saved type (its stats are copied), name start
+     (the type name by default), set, starts as (Running or Packed up), planet, an optional resource (Operate paste
+     line) for running harvesters, and a row per character with its code and how many. The names show live, with a
+     lots warning per character.
+   - **Changed from the plan:** no separate setting for codes. Pure `guessCode(character, names)` reads the code the
+     character's existing names use most (`- CK1`, `- CK2` -> `CK`), else the capitals of the character name. A
+     code typed in the window is kept through the new names it creates.
+   - Pure `nextNames(taken, base, code, count)` numbers after the highest existing `{base} - {code}{n}` (a name with no
+     number counts as 1; any case; other names a structure matches in mail count too), and the batch's own names are
+     added as it goes, so two characters never get the same name.
+   - `Store.saveStructures(list, resource)`: one transaction, so a failure adds none. IPC `structures:saveMany`.
+   - Checked on a scratch copy of real data: the codes came out as the owner's own (from the existing names), 3 each
+     on three characters suggested `- XX4` to `- XX6`, the lots warning showed for Running, and adding them as
+     Packed up in a new set made 9 deeds with the type's stats.
 5. **Quick readings for a set.**
 
 Pure rules go in `src/shared/structures.ts` with tests: set summary (soonest countdown, placed count), name pattern,

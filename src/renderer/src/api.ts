@@ -74,6 +74,8 @@ export interface Api {
   deleteMachineType(id: number): Promise<void>
   structures(): Promise<Structure[]>
   saveStructure(s: StructureInput): Promise<number>
+  /** Add several at once; running harvesters start the resource if one is given. */
+  saveStructures(list: StructureInput[], resource: { name: string; type: string; concentration: number | null } | null): Promise<number[]>
   renameSet(id: number, name: string): Promise<void>
   /** Place the chosen members of a set on one planet with one resource. Returns how many were placed. */
   newSpawn(setId: number, input: { planet: string; resource: { name: string; type: string; concentration: number | null } | null; ids: number[] }): Promise<number>

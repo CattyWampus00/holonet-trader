@@ -507,6 +507,19 @@ export class Store {
     })
   }
 
+  /**
+   * Add several structures in one go (groups plan, Step 4). With a resource, each running harvester starts it.
+   * All or nothing: if one fails, none is added.
+   */
+  saveStructures(list: StructureInput[], resource: { name: string; type: string; concentration: number | null } | null = null): number[] {
+    const res = resource && resource.name.trim() && resource.type.trim() ? resource : null
+    return this.transaction(() => list.map((s) => {
+      const id = this.saveStructure({ ...s, id: undefined })
+      if (res && s.kind === 'harvester' && (s.state ?? 'running') !== 'packed') this.setHarvesterResource(id, res)
+      return id
+    }))
+  }
+
   deleteStructure(id: number): void {
     this.transaction(() => {
       this.db.prepare('DELETE FROM structures WHERE id=?').run(id)

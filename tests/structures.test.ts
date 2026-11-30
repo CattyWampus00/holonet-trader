@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { attention, DASHBOARD_HOURS, drains, forecast, formatHours, hoursWhere, lotsAfter, lotsComparable, matchStructure, needsAttention, lotsByCharacter, MAX_LOTS, parseOperateResource, resourceItemName, resourceKeyOf, groupBySet, lotsIfPlaced, planetsOf, setSummary, splitStructures, upkeepPerDay } from '../src/shared/structures'
+import { attention, DASHBOARD_HOURS, drains, forecast, formatHours, hoursWhere, lotsAfter, lotsComparable, matchStructure, needsAttention, lotsByCharacter, MAX_LOTS, parseOperateResource, resourceItemName, resourceKeyOf, groupBySet, guessCode, lotsIfPlaced, nextNames, planetsOf, setSummary, splitStructures, upkeepPerDay } from '../src/shared/structures'
 
 describe('drains', () => {
   it('follows what the owner confirmed in game', () => {
@@ -285,5 +285,20 @@ describe('lotsIfPlaced (groups plan, Step 3)', () => {
   it('counts placed ones plus the ones being placed, only for characters the placement touches', () => {
     expect([...lotsIfPlaced(list, [1, 2, 4])]).toEqual([['Testa', 11], ['Testb', 3]])
     expect([...lotsIfPlaced(list, [])]).toEqual([])
+  })
+})
+
+describe('add several at once (groups plan, Step 4)', () => {
+  it('guesses a character code from its names, else from its capitals', () => {
+    expect(guessCode('Testa Bravo', ['Ore Harvester - QX1', 'Ore Harvester - QX2', 'House - Z'])).toBe('QX')
+    expect(guessCode('Testa Bravo', ['Big House'])).toBe('TB')
+    expect(guessCode('TestaBravo', [])).toBe('TB')
+    expect(guessCode('testa', [])).toBe('TE')
+  })
+  it('numbers after the highest taken name for that base and code', () => {
+    const taken = ['Ore Harvester - XY', 'ore harvester - xy3', 'Ore Harvester - QX7', 'Gas Harvester - XY9']
+    expect(nextNames(taken, 'Ore Harvester', 'XY', 2)).toEqual(['Ore Harvester - XY4', 'Ore Harvester - XY5'])
+    expect(nextNames([], ' Ore Harvester ', 'QX', 1)).toEqual(['Ore Harvester - QX1'])
+    expect(nextNames(taken, 'Ore Harvester', 'XY', 0)).toEqual([])
   })
 })

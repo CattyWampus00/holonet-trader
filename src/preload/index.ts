@@ -48,6 +48,7 @@ const api = {
   deleteMachineType: (id: number) => call('machineTypes:delete', id),
   structures: () => call('structures:list'),
   saveStructure: (s: unknown) => call('structures:save', s),
+  saveStructures: (list: unknown, resource: unknown) => call('structures:saveMany', list, resource),
   newSpawn: (setId: number, input: unknown) => call('sets:newSpawn', setId, input),
   packUpSet: (setId: number) => call('sets:packUp', setId),
   renameSet: (id: number, name: string) => call('sets:rename', id, name),

@@ -382,3 +382,42 @@ export function lotsIfPlaced(structures: { id: number; character: string; lots: 
   }
   return out
 }
+
+// ---- add several at once (groups plan, Step 4) ------------------------------
+
+/** The `code` and number at the end of a name such as `Elite Chemical Extractor - CK3` (no number reads as 1). */
+function nameTail(name: string): { base: string; code: string; n: number } | null {
+  const m = /^(.*?)\s+-\s*([A-Za-z]{1,6})(\d*)\s*$/.exec(name)
+  return m ? { base: m[1]!.trim(), code: m[2]!, n: m[3] ? Number(m[3]) : 1 } : null
+}
+
+/**
+ * A character's short code for structure names: the code its existing names use most (`... - CK1`, `... - CK2`),
+ * or else the capital letters of the character name (`Testa Bravo` -> `TB`, `TestaBravo` -> `TB`).
+ */
+export function guessCode(character: string, names: string[]): string {
+  const count = new Map<string, number>()
+  for (const n of names) {
+    const t = nameTail(n)
+    if (t) count.set(t.code, (count.get(t.code) ?? 0) + 1)
+  }
+  const best = [...count].sort((a, b) => b[1] - a[1])[0]
+  if (best) return best[0]
+  const caps = character.match(/[A-Z]/g)?.join('') ?? ''
+  return (caps || character.trim().slice(0, 2)).toUpperCase().slice(0, 4)
+}
+
+/**
+ * `count` new names `{base} - {code}{n}`, numbered after the highest one already taken for that base and code
+ * (any character, any case), so adding 3 after `- XY3` gives `- XY4` to `- XY6`.
+ */
+export function nextNames(taken: string[], base: string, code: string, count: number): string[] {
+  const b = base.trim().toLowerCase()
+  const c = code.trim().toLowerCase()
+  let max = 0
+  for (const n of taken) {
+    const t = nameTail(n)
+    if (t && t.base.toLowerCase() === b && t.code.toLowerCase() === c) max = Math.max(max, t.n)
+  }
+  return Array.from({ length: Math.max(0, count) }, (_, i) => `${base.trim()} - ${code.trim()}${max + i + 1}`)
+}

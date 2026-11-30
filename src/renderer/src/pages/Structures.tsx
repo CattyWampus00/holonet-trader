@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { HarvesterResource, MachineType, MachineTypeInput, Structure, StructureInput, StructureMail, StructureReading } from '@shared/types'
 import {
   attention, type Countdown, forecast, formatHours, KIND_LABEL, KINDS, lotsAfter, lotsByCharacter, lotsComparable, MAX_LOTS, nearlyFull, parseOperateResource,
-  groupBySet, lotsIfPlaced, planetsOf, type SetGroup, usesLots, POOL_LABEL, setSummary, splitStructures, stateLabel, statesFor, type StructureFilter, type StructureKind, type StructureState, upkeepPerDay, usesPower
+  groupBySet, guessCode, lotsIfPlaced, nextNames, planetsOf, type SetGroup, usesLots, POOL_LABEL, setSummary, splitStructures, stateLabel, statesFor, type StructureFilter, type StructureKind, type StructureState, upkeepPerDay, usesPower
 } from '@shared/structures'
 import { api, credits } from '../api'
 
@@ -74,6 +74,7 @@ export default function Structures({ version, characters, onChange }: Props) {
   // Sets whose members are all packed up still get a header, so New spawn can place them again.
   const groups = groupBySet([...placed, ...deeds]).filter((g) => g.setId != null || g.members.some((m) => usesLots(m.state)))
   const [spawning, setSpawning] = useState<SetGroup<Structure> | null>(null)
+  const [addingSeveral, setAddingSeveral] = useState(false)
   const [packing, setPacking] = useState<SetGroup<Structure> | null>(null)
   const setNames = [...new Set(list.map((x) => x.setName).filter((n): n is string => !!n))].sort((a, b) => a.localeCompare(b))
 
@@ -166,6 +167,7 @@ export default function Structures({ version, characters, onChange }: Props) {
       <h2>Structures</h2>
       <div className="row">
         <button className="btn" onClick={() => setEditing(newStructure())}>Add structure</button>
+        <button className="btn ghost" title="Several of one saved type on one or more characters" onClick={() => setAddingSeveral(true)}>Add several</button>
         <button className="btn ghost" onClick={() => setEditing({ ...newStructure(), kind: 'vendor', lots: 0 })}>Add vendor</button>
         <button className="btn ghost" onClick={() => setEditingType({ ...blankType })}>Add saved type</button>
         <span className="muted">Copy the numbers from the game's Structure Status or Vendor Status window (and the Operate panel for harvesters). They already include your modifiers.</span>
@@ -329,6 +331,22 @@ export default function Structures({ version, characters, onChange }: Props) {
         )}
       </>}
 
+      {addingSeveral && (
+        <AddSeveralModal
+          types={types}
+          all={list}
+          characters={charOptions}
+          setNames={setNames}
+          planets={planets}
+          onClose={() => setAddingSeveral(false)}
+          onSave={async (many, resource) => {
+            await api.saveStructures(many, resource)
+            setAddingSeveral(false)
+            setNotice(`Added ${many.length}: ${many[0]!.name}${many.length > 1 ? ` to ${many[many.length - 1]!.name}` : ''}.`)
+            onChange()
+          }}
+        />
+      )}
       {spawning && (
         <NewSpawnModal
           group={spawning}
@@ -1102,6 +1120,159 @@ function PackUpSetModal({ group, onClose, onSave }: { group: SetGroup<Structure>
         <div className="row" style={{ marginTop: 16, justifyContent: 'flex-end' }}>
           <button className="btn ghost" onClick={onClose}>Cancel</button>
           <button className="btn" disabled={busy} onClick={() => void save()}>Pack up {live.length}</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Add several structures of one saved type at once (groups plan, Step 4): pick the characters and how many each,
+ * and the names are suggested as `{name start} - {code}{n}`, numbered after the ones that already exist.
+ */
+function AddSeveralModal({ types, all, characters, setNames, planets, onClose, onSave }: {
+  types: MachineType[]; all: Structure[]; characters: string[]; setNames: string[]; planets: string[]; onClose: () => void
+  onSave: (list: StructureInput[], resource: { name: string; type: string; concentration: number | null } | null) => Promise<void>
+}) {
+  const usable = types.filter((t) => t.kind !== 'vendor')
+  const [typeId, setTypeId] = useState<number | null>(usable[0]?.id ?? null)
+  const type = usable.find((t) => t.id === typeId) ?? null
+  const [base, setBase] = useState(type?.name ?? '')
+  const [setName, setSetName] = useState('')
+  const [planet, setPlanet] = useState('')
+  const [state, setState] = useState<StructureState>('running')
+  const [resName, setResName] = useState('')
+  const [resType, setResType] = useState('')
+  const [conc, setConc] = useState<number | null>(null)
+  const [counts, setCounts] = useState<Record<string, number>>({})
+  const [codes, setCodes] = useState<Record<string, string>>(() =>
+    Object.fromEntries(characters.map((c) => [c, guessCode(c, all.filter((s) => s.character === c).map((s) => s.name))])))
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const pickType = (id: number | null) => {
+    const t = usable.find((x) => x.id === id)
+    setTypeId(id)
+    if (t) setBase(t.name)
+    if (t && !statesFor(t.kind).includes(state)) setState('running')
+  }
+  const paste = (line: string) => {
+    const p = parseOperateResource(line)
+    if (p) { setResName(p.name); setResType(p.type) }
+  }
+
+  // Names for every chosen character, numbered after existing names and the ones earlier in this batch.
+  const used = lotsByCharacter(all)
+  const taken = all.flatMap((s) => [s.name, ...s.otherNames])
+  const plan: { character: string; names: string[]; lotsAfter: number }[] = []
+  for (const c of characters) {
+    const n = counts[c] ?? 0
+    if (n <= 0 || !type) continue
+    const names = nextNames(taken, base, codes[c] ?? '', n)
+    taken.push(...names)
+    plan.push({ character: c, names, lotsAfter: (used.get(c) ?? 0) + (usesLots(state) ? n * type.lots : 0) })
+  }
+  const total = plan.reduce((n, p) => n + p.names.length, 0)
+  const over = plan.filter((p) => p.lotsAfter > MAX_LOTS)
+  const overText = over.map((p) => `${p.character} would use ${p.lotsAfter} / ${MAX_LOTS} lots.`).join(' ')
+  const harvesterRunning = type?.kind === 'harvester' && usesLots(state)
+
+  const save = async () => {
+    if (!type) return
+    if (over.length && !confirm(`${overText}\nThe game allows ${MAX_LOTS}.\n\nAdd them anyway?`)) return
+    setBusy(true)
+    try {
+      const list: StructureInput[] = plan.flatMap((p) => p.names.map((name) => ({
+        character: p.character, typeId: type.id, name, kind: type.kind, planet: usesLots(state) ? planet.trim() : '', notes: '',
+        lots: type.lots, maintPerHour: type.maintPerHour, powerPerHour: type.powerPerHour, storage: type.storage, efficiency: type.efficiency,
+        x: null, y: null, setName: setName.trim(), state
+      })))
+      await onSave(list, harvesterRunning && resName.trim() && resType.trim() ? { name: resName.trim(), type: resType.trim(), concentration: conc } : null)
+    } catch (e) {
+      setError(ipcMessage(e))
+      setBusy(false)
+    }
+  }
+
+  if (!usable.length) {
+    return (
+      <div className="modal-back" onClick={onClose}>
+        <div className="modal" onClick={(e) => e.stopPropagation()}>
+          <h2>Add several</h2>
+          <p>Save a type first (Add saved type): its fixed stats are copied into each new structure.</p>
+          <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn" onClick={onClose}>OK</button></div>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="modal-back" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxHeight: '90vh', overflowY: 'auto', width: 'min(640px, 94vw)' }}>
+        <h2>Add several</h2>
+        <label>Saved type</label>
+        <select value={typeId ?? ''} onChange={(e) => pickType(e.target.value ? Number(e.target.value) : null)} style={{ width: '100%' }}>
+          {usable.map((t) => <option key={t.id} value={t.id}>{t.name} ({KIND_LABEL[t.kind]}, {t.lots} lot{t.lots === 1 ? '' : 's'})</option>)}
+        </select>
+        <label>Name start (the part before " - code number")</label>
+        <input value={base} onChange={(e) => setBase(e.target.value)} />
+        <label>Set (optional)</label>
+        <input list="several-sets" value={setName} placeholder="Such as Mineral set" onChange={(e) => setSetName(e.target.value)} />
+        <datalist id="several-sets">{setNames.map((n) => <option key={n} value={n} />)}</datalist>
+        {type && statesFor(type.kind).length > 1 && <>
+          <label>Starts as</label>
+          <select value={state} onChange={(e) => setState(e.target.value as StructureState)} style={{ width: '100%' }}>
+            {statesFor(type.kind).map((st) => <option key={st} value={st}>{stateLabel(type.kind, st)}</option>)}
+          </select>
+        </>}
+        {usesLots(state) && <>
+          <label>Planet</label>
+          <input list="several-planets" value={planet} onChange={(e) => setPlanet(e.target.value)} />
+          <datalist id="several-planets">{planets.map((p) => <option key={p} value={p} />)}</datalist>
+        </>}
+        {harvesterRunning && <>
+          <label>Resource (optional): paste the Operate panel line</label>
+          <input placeholder="Name, a type of Type" onChange={(e) => paste(e.target.value)} />
+          <div className="row" style={{ gap: 8, flexWrap: 'nowrap' }}>
+            <span style={{ flex: 2 }}><label>Resource name</label><input value={resName} onChange={(e) => setResName(e.target.value)} /></span>
+            <span style={{ flex: 2 }}><label>Resource type</label><input value={resType} onChange={(e) => setResType(e.target.value)} /></span>
+            <span style={{ flex: 1 }}><NumField label="Conc. %" value={conc} onChange={(v) => setConc(v == null ? null : Math.min(100, v))} /></span>
+          </div>
+        </>}
+
+        <label>How many on each character</label>
+        <table>
+          <thead><tr><th>Character</th><th>Code</th><th className="num">How many</th><th>Names</th></tr></thead>
+          <tbody>
+            {characters.map((c) => {
+              const p = plan.find((x) => x.character === c)
+              return (
+                <tr key={c}>
+                  <td>{c}<div className="muted" style={{ fontSize: 12 }}>{used.get(c) ?? 0} / {MAX_LOTS} lots now</div></td>
+                  <td><input value={codes[c] ?? ''} style={{ width: 70 }} onChange={(e) => setCodes({ ...codes, [c]: e.target.value.replace(/[^A-Za-z]/g, '').slice(0, 6) })} /></td>
+                  <td className="num">
+                    <input type="number" min={0} max={20} value={counts[c] ?? 0} style={{ width: 64 }}
+                      onChange={(e) => setCounts({ ...counts, [c]: Math.max(0, Math.min(20, Math.floor(Number(e.target.value) || 0))) })} />
+                  </td>
+                  <td style={{ fontSize: 12 }}>
+                    {p ? p.names.join(', ') : <span className="muted">none</span>}
+                    {p && p.lotsAfter > MAX_LOTS && <div style={{ color: 'var(--warn)' }}>{p.lotsAfter} / {MAX_LOTS} lots</div>}
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+        <p className="muted" style={{ fontSize: 12 }}>
+          The code is the letters after the dash in your in-game names. Rename them in game to match, so mail finds them.
+        </p>
+        {over.length > 0 && <div style={{ fontSize: 12, color: 'var(--warn)' }}>{overText}</div>}
+        {error && <div style={{ fontSize: 12, color: 'var(--bad)' }}>{error}</div>}
+        <div className="row" style={{ marginTop: 16, justifyContent: 'flex-end' }}>
+          <button className="btn ghost" onClick={onClose}>Cancel</button>
+          <button className="btn" disabled={busy || !type || !total || !base.trim() || (usesLots(state) && !planet.trim())} onClick={() => void save()}>
+            Add {total}
+          </button>
         </div>
       </div>
     </div>
