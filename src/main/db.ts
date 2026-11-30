@@ -632,6 +632,22 @@ export class Store {
     return this.db.prepare('SELECT state, ts FROM structure_states WHERE structure_id=? ORDER BY ts, id').all(id) as never
   }
 
+  /**
+   * A round of check-ins in one go (groups plan, Step 5), all with the same time. Empty ones are skipped, as with a
+   * single reading. Returns how many were saved.
+   */
+  addReadings(list: { id: number; reading: Omit<StructureReading, 'ts' | 'items'> & { items?: number | null } }[], ts = Math.floor(Date.now() / 1000)): number {
+    let n = 0
+    this.transaction(() => {
+      for (const { id, reading: r } of list) {
+        if ([r.surplusMaint, r.surplusPower, r.extractionRate, r.hopperPct, r.items].every((v) => v == null)) continue
+        this.addReading(id, r, ts)
+        n++
+      }
+    })
+    return n
+  }
+
   /** Save one check-in. Every field is optional; a reading with nothing in it is not saved. */
   addReading(id: number, r: Omit<StructureReading, 'ts' | 'items'> & { items?: number | null }, ts = Math.floor(Date.now() / 1000)): void {
     if ([r.surplusMaint, r.surplusPower, r.extractionRate, r.hopperPct, r.items].every((v) => v == null)) return

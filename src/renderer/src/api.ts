@@ -84,6 +84,8 @@ export interface Api {
   deleteStructure(id: number): Promise<void>
   setStructureState(id: number, state: StructureState): Promise<void>
   addReading(id: number, r: Omit<StructureReading, 'ts'>): Promise<void>
+  /** A round of readings for several structures at once; empty ones are skipped. Returns how many were saved. */
+  addReadings(list: { id: number; reading: Omit<StructureReading, 'ts'> }[]): Promise<number>
   setHarvesterResource(id: number, res: { name: string; type: string; concentration: number | null }): Promise<void>
   resourceHistory(id: number): Promise<HarvesterResource[]>
   /** Which inventory item a resource's harvest would go to (itemId null = a new item with this name). */

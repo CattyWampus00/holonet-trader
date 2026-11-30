@@ -55,6 +55,7 @@ const api = {
   deleteStructure: (id: number) => call('structures:delete', id),
   setStructureState: (id: number, state: string) => call('structures:setState', id, state),
   addReading: (id: number, r: unknown) => call('structures:reading', id, r),
+  addReadings: (list: unknown) => call('structures:readings', list),
   setHarvesterResource: (id: number, res: unknown) => call('harvester:setResource', id, res),
   resourceHistory: (id: number) => call('harvester:history', id),
   resourceTarget: (res: unknown) => call('harvester:target', res),

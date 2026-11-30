@@ -230,6 +230,7 @@ function registerIpc() {
     if (state === 'running' || state === 'idle' || state === 'packed') store.setStructureState(id, state)
   })
   ipcMain.handle('structures:reading', (_e, id: number, r) => store.addReading(id, r))
+  ipcMain.handle('structures:readings', (_e, list) => store.addReadings(list))
   ipcMain.handle('harvester:setResource', (_e, id: number, res) => store.setHarvesterResource(id, res))
   ipcMain.handle('harvester:history', (_e, id: number) => store.resourceHistory(id))
   ipcMain.handle('harvester:target', (_e, res) => store.resourceTarget(res))

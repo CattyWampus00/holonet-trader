@@ -75,6 +75,7 @@ export default function Structures({ version, characters, onChange }: Props) {
   const groups = groupBySet([...placed, ...deeds]).filter((g) => g.setId != null || g.members.some((m) => usesLots(m.state)))
   const [spawning, setSpawning] = useState<SetGroup<Structure> | null>(null)
   const [addingSeveral, setAddingSeveral] = useState(false)
+  const [readingSet, setReadingSet] = useState<SetGroup<Structure> | null>(null)
   const [packing, setPacking] = useState<SetGroup<Structure> | null>(null)
   const setNames = [...new Set(list.map((x) => x.setName).filter((n): n is string => !!n))].sort((a, b) => a.localeCompare(b))
 
@@ -289,7 +290,10 @@ export default function Structures({ version, characters, onChange }: Props) {
                   <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                     {g.setId != null && <>
                       <button className="btn ghost" title="Place the set on a new planet and resource" onClick={() => setSpawning(g)}>New spawn</button>{' '}
-                      {live.length > 0 && <><button className="btn ghost" title="Pack up every placed structure in the set" onClick={() => setPacking(g)}>Pack up</button>{' '}</>}
+                      {live.length > 0 && <>
+                        <button className="btn ghost" title="One round of readings for every placed structure in the set" onClick={() => setReadingSet(g)}>Readings</button>{' '}
+                        <button className="btn ghost" title="Pack up every placed structure in the set" onClick={() => setPacking(g)}>Pack up</button>{' '}
+                      </>}
                       <button className="btn ghost" onClick={() => rename(g.setId!, g.name)}>Rename</button>
                     </>}
                   </td>
@@ -331,6 +335,18 @@ export default function Structures({ version, characters, onChange }: Props) {
         )}
       </>}
 
+      {readingSet && (
+        <SetReadingsModal
+          group={readingSet}
+          onClose={() => setReadingSet(null)}
+          onSave={async (many) => {
+            const n = await api.addReadings(many)
+            setReadingSet(null)
+            setNotice(`Saved ${n} reading${n === 1 ? '' : 's'} for ${readingSet.name}.`)
+            onChange()
+          }}
+        />
+      )}
       {addingSeveral && (
         <AddSeveralModal
           types={types}
@@ -1273,6 +1289,87 @@ function AddSeveralModal({ types, all, characters, setNames, planets, onClose, o
           <button className="btn" disabled={busy || !type || !total || !base.trim() || (usesLots(state) && !planet.trim())} onClick={() => void save()}>
             Add {total}
           </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+type ReadingRow = Omit<StructureReading, 'ts'>
+const NO_READING: ReadingRow = { surplusMaint: null, surplusPower: null, extractionRate: null, hopperPct: null, items: null }
+
+/**
+ * A round of readings for a whole set (groups plan, Step 5): one row per placed member. Each box shows the last
+ * value as a hint; empty boxes and empty rows are skipped, as with a single reading.
+ */
+function SetReadingsModal({ group, onClose, onSave }: {
+  group: SetGroup<Structure>; onClose: () => void; onSave: (list: { id: number; reading: ReadingRow }[]) => Promise<void>
+}) {
+  const live = group.members.filter((m) => usesLots(m.state))
+  const [rows, setRows] = useState<Record<number, ReadingRow>>({})
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const filled = live.filter((m) => Object.values(rows[m.id] ?? NO_READING).some((v) => v != null)).length
+  const anyPower = live.some((m) => usesPower(m.kind))
+  const anyHarvester = live.some((m) => m.kind === 'harvester')
+
+  const cell = (m: Structure, key: keyof ReadingRow, show: boolean, last: number | null | undefined, max?: number) => {
+    if (!show) return <td className="muted">–</td>
+    const v = rows[m.id]?.[key] ?? null
+    return (
+      <td className="num">
+        <input type="number" min={0} max={max} step="any" style={{ width: 110 }} value={v ?? ''}
+          placeholder={last != null ? credits(last) : ''} aria-label={`${m.name}: ${key}`}
+          onChange={(e) => {
+            const n = e.target.value === '' ? null : Math.max(0, Number(e.target.value))
+            setRows({ ...rows, [m.id]: { ...(rows[m.id] ?? NO_READING), [key]: n == null || max == null ? n : Math.min(max, n) } })
+          }} />
+      </td>
+    )
+  }
+  const save = async () => {
+    setBusy(true)
+    try {
+      await onSave(live.map((m) => ({ id: m.id, reading: rows[m.id] ?? NO_READING })).filter((x) => Object.values(x.reading).some((v) => v != null)))
+    } catch (e) {
+      setError(ipcMessage(e))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="modal-back" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxHeight: '90vh', overflowY: 'auto', width: 'min(860px, 96vw)' }}>
+        <h2>Readings: {group.name}</h2>
+        <p className="muted" style={{ margin: 0 }}>
+          Fill in what you can see now; leave the rest empty. Grey numbers are the last reading. Tab moves to the next box.
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th>Structure</th>
+              <th className="num">Maintenance Pool</th>
+              {anyPower && <th className="num">Power Reserves</th>}
+              {anyHarvester && <th className="num">Rate a minute</th>}
+              {anyHarvester && <th className="num">Hopper %</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {live.map((m) => (
+              <tr key={m.id}>
+                <td>{m.name}<div className="muted" style={{ fontSize: 12 }}>{m.character}</div></td>
+                {cell(m, 'surplusMaint', true, m.latest.maint?.value)}
+                {anyPower && cell(m, 'surplusPower', usesPower(m.kind), m.latest.power?.value)}
+                {anyHarvester && cell(m, 'extractionRate', m.kind === 'harvester', m.latest.rate?.value)}
+                {anyHarvester && cell(m, 'hopperPct', m.kind === 'harvester', m.latest.hopper?.value, 100)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {error && <div style={{ fontSize: 12, color: 'var(--bad)' }}>{error}</div>}
+        <div className="row" style={{ marginTop: 16, justifyContent: 'flex-end' }}>
+          <button className="btn ghost" onClick={onClose}>Cancel</button>
+          <button className="btn" disabled={busy || !filled} onClick={() => void save()}>Save {filled} reading{filled === 1 ? '' : 's'}</button>
         </div>
       </div>
     </div>

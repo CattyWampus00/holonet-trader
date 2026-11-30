@@ -261,6 +261,23 @@ describe('Store structures', () => {
     expect(s.listStructures()).toHaveLength(before)
   })
 
+  it('saves a round of readings at once, skipping empty ones', () => {
+    const s = new Store(':memory:')
+    const t = s.saveMachineType(elite)
+    const [a, b, c] = s.saveStructures([fromType(t, { name: 'Ore - XY1' }), fromType(t, { name: 'Ore - XY2' }), fromType(t, { name: 'Ore - XY3' })])
+    const none = { surplusMaint: null, surplusPower: null, extractionRate: null, hopperPct: null }
+    const n = s.addReadings([
+      { id: a!, reading: { ...none, surplusMaint: 5000, hopperPct: 40 } },
+      { id: b!, reading: none },
+      { id: c!, reading: { ...none, extractionRate: 12 } }
+    ], 2_000_000_000)
+    expect(n).toBe(2)
+    const byId = new Map(s.listStructures().map((x) => [x.id, x]))
+    expect(byId.get(a!)!.latest).toMatchObject({ maint: { value: 5000, ts: 2_000_000_000 }, hopper: { value: 40 } })
+    expect(byId.get(b!)!.lastReading).toBeNull()
+    expect(byId.get(c!)!.latest.rate).toEqual({ value: 12, ts: 2_000_000_000 })
+  })
+
   it('keeps a resource history per harvester', () => {
     const s = new Store(':memory:')
     const id = s.saveStructure(fromType(s.saveMachineType(elite)))

@@ -1,6 +1,6 @@
 # Structures: groups and bulk changes (plan)
 
-Status: Steps 1 to 4 DONE (2026-11-30). Step 5 not built yet.
+Status: All 5 steps DONE (2026-11-30).
 
 ## Owner's decisions (2026-11-30)
 
@@ -139,7 +139,13 @@ check-in round is one form instead of 9 modals. Empty fields are skipped, as tod
    - Checked on a scratch copy of real data: the codes came out as the owner's own (from the existing names), 3 each
      on three characters suggested `- XX4` to `- XX6`, the lots warning showed for Running, and adding them as
      Packed up in a new set made 9 deeds with the type's stats.
-5. **Quick readings for a set.**
+5. **Quick readings for a set.** (DONE 2026-11-30)
+   - Built: a **Readings** button on each set header with placed members opens a grid, one row per placed member:
+     Maintenance Pool, Power Reserves (kinds that use power), Rate a minute and Hopper % (harvesters). Each box shows
+     the last value in grey; empty boxes and rows are skipped; Hopper % is capped at 100. Tab goes box by box.
+   - `Store.addReadings(list)`: one transaction, every reading with the same time. IPC `structures:readings`.
+   - Checked on a scratch copy of real data: the 9-harvester set showed 9 rows with the last values as hints; two
+     filled rows saved ("Saved 2 readings"), the others kept their old reading.
 
 Pure rules go in `src/shared/structures.ts` with tests: set summary (soonest countdown, placed count), name pattern,
 lots check for a bulk placement.
