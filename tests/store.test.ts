@@ -239,7 +239,7 @@ describe('Store structures', () => {
     expect(get(other)).toMatchObject({ planet: 'Talus', resource: null })
     expect(s.resourceHistory(a).map((r) => [r.name, r.toTs])).toEqual([['Fakeorite', null], ['Oldium', 2_000_000_100]])
 
-    expect(s.packUpSet(setId, 2_000_000_200)).toBe(2)
+    expect(s.packUpSet(setId, {}, 2_000_000_200)).toBe(2)
     expect([get(a), get(b), get(c)].map((x) => [x.state, x.planet, x.resource])).toEqual([['packed', '', null], ['packed', '', null], ['packed', '', null]])
     expect(s.resourceHistory(b)[0]!.toTs).toBe(2_000_000_200)
     expect(get(other).state).toBe('running')
@@ -288,29 +288,65 @@ describe('Store structures', () => {
     expect(s.listStructures()[0]!.resource).toMatchObject({ name: 'Testium', type: 'Iron' })
   })
 
-  it('empties a hopper into inventory, matching resources by their own name', () => {
+  it('empty hopper only resets the hopper and timers; the total goes to inventory at pack up', () => {
     const s = new Store(':memory:')
     const id = s.saveStructure(fromType(s.saveMachineType(elite)))
-    expect(() => s.emptyHopper(id, 100)).toThrow(/resource/) // no resource set yet
+    s.setHarvesterResource(id, { name: 'Fakeorite', type: 'Crism Siliclastic Ore', concentration: 44 }, 2_000_000_000)
+    s.addReading(id, { surplusMaint: 1000, surplusPower: 2000, extractionRate: 10, hopperPct: 80 }, 2_000_000_100)
+    s.emptyHopper(id, { surplusMaint: 5000, surplusPower: null, extractionRate: 12 }, 2_000_000_200)
+    expect(s.listItems()).toEqual([]) // nothing went to inventory
+    expect(s.hopperLog(id)).toEqual([])
+    expect(s.listStructures()[0]!.latest).toMatchObject({
+      hopper: { value: 0, ts: 2_000_000_200 }, maint: { value: 5000 }, power: { value: 2000 }, rate: { value: 12 }
+    })
+    // Pack up with the spawn's total: it goes to inventory, then the resource ends.
+    expect(s.packUp(id, 3000, 2_000_000_300)).toMatchObject({ itemName: 'Crism Siliclastic Ore (Fakeorite)', created: true })
+    expect(s.listItems()[0]).toMatchObject({ onHand: 3000 })
+    expect(s.listStructures()[0]).toMatchObject({ state: 'packed', resource: null })
+    expect(s.hopperLog(id).map((h) => [h.resource, h.amount])).toEqual([['Fakeorite', 3000]])
+    // No total given: it just packs up.
+    s.setStructureState(id, 'running', 2_000_000_400)
+    s.setHarvesterResource(id, { name: 'Testium', type: 'Iron', concentration: 60 }, 2_000_000_400)
+    expect(s.packUp(id, null, 2_000_000_500)).toBeNull()
+    expect(s.listItems()).toHaveLength(1)
+  })
+
+  it('pack up set takes a total per harvester', () => {
+    const s = new Store(':memory:')
+    const t = s.saveMachineType(elite)
+    const a = s.saveStructure(fromType(t, { name: 'Ore 1', setName: 'Ore set' }))
+    const b = s.saveStructure(fromType(t, { name: 'Ore 2', setName: 'Ore set' }))
+    s.setHarvesterResource(a, { name: 'Fakeorite', type: 'Iron', concentration: 70 }, 2_000_000_000)
+    s.setHarvesterResource(b, { name: 'Fakeorite', type: 'Iron', concentration: 70 }, 2_000_000_000)
+    const setId = s.listStructures().find((x) => x.id === a)!.setId!
+    expect(s.packUpSet(setId, { [a]: 700 }, 2_000_000_100)).toBe(2) // b gave no total
+    expect(s.listItems()[0]).toMatchObject({ onHand: 700 })
+    expect(s.listStructures().every((x) => x.state === 'packed')).toBe(true)
+  })
+
+  it('collects a harvest into inventory, matching resources by their own name', () => {
+    const s = new Store(':memory:')
+    const id = s.saveStructure(fromType(s.saveMachineType(elite)))
+    expect(() => s.collectHarvest(id, 100)).toThrow(/resource/) // no resource set yet
 
     // 1. No item and no sales yet: a new item named Type (Name).
     s.setHarvesterResource(id, { name: 'Fakeorite', type: 'Crism Siliclastic Ore', concentration: 44 })
-    const first = s.emptyHopper(id, 1000)
+    const first = s.collectHarvest(id, 1000)
     expect(first).toMatchObject({ itemName: 'Crism Siliclastic Ore (Fakeorite)', created: true })
-    expect(s.emptyHopper(id, 500)).toMatchObject({ itemId: first.itemId, created: false })
+    expect(s.collectHarvest(id, 500)).toMatchObject({ itemId: first.itemId, created: false })
     expect(s.getItem(first.itemId)!.onHand).toBe(1500)
 
     // 2. Sold before under the vendor's broader name: the new item takes that name, so those sales match it.
     s.insertEvent('A', sale('1', 10, 'Ore (Testium)', 5000, 5000))
     s.setHarvesterResource(id, { name: 'Testium', type: 'Crism Siliclastic Ore', concentration: 60 })
-    const second = s.emptyHopper(id, 2000)
+    const second = s.collectHarvest(id, 2000)
     expect(second).toMatchObject({ itemName: 'Ore (Testium)', created: true })
     expect(s.unmatched()).toEqual([])
 
     // 3. An archived item for that resource comes back when harvested again.
     s.setArchived(first.itemId, true)
     s.setHarvesterResource(id, { name: 'Fakeorite', type: 'Crism Siliclastic Ore', concentration: 44 })
-    expect(s.emptyHopper(id, 10)).toMatchObject({ itemId: first.itemId, created: false })
+    expect(s.collectHarvest(id, 10)).toMatchObject({ itemId: first.itemId, created: false })
     expect(s.getItem(first.itemId)).toMatchObject({ onHand: 1510, archived: false })
     expect(s.hopperLog(id).map((h) => [h.resource, h.amount])).toEqual([['Fakeorite', 10], ['Testium', 2000], ['Fakeorite', 500], ['Fakeorite', 1000]])
   })
@@ -328,7 +364,7 @@ describe('Store structures', () => {
       rate: { value: 25, ts: 2_000_000_300 }, hopper: { value: 12, ts: 2_000_000_300 }, items: null
     })
     s.setHarvesterResource(id, { name: 'Fakeorite', type: 'Ore', concentration: null })
-    s.emptyHopper(id, 100, 2_000_000_400) // emptying counts as a hopper reading of 0%
+    s.emptyHopper(id, { surplusMaint: null, surplusPower: null, extractionRate: null }, 2_000_000_400) // emptying counts as a hopper reading of 0%
     expect(s.listStructures()[0]!.latest.hopper).toEqual({ value: 0, ts: 2_000_000_400 })
     // After a pack-up, the hopper and rate readings are from the last spawn; maintenance and power stay with the deed.
     s.setStructureState(id, 'packed', 2_000_000_600)

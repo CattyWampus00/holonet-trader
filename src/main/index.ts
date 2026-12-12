@@ -223,7 +223,7 @@ function registerIpc() {
   ipcMain.handle('structures:save', (_e, s) => store.saveStructure(s))
   ipcMain.handle('structures:saveMany', (_e, list, resource) => store.saveStructures(list, resource ?? null))
   ipcMain.handle('sets:newSpawn', (_e, setId: number, input) => store.newSpawn(setId, input))
-  ipcMain.handle('sets:packUp', (_e, setId: number) => store.packUpSet(setId))
+  ipcMain.handle('sets:packUp', (_e, setId: number, totals: Record<number, number>) => store.packUpSet(setId, totals))
   ipcMain.handle('sets:rename', (_e, id: number, name: string) => store.renameSet(id, name))
   ipcMain.handle('structures:delete', (_e, id: number) => store.deleteStructure(id))
   ipcMain.handle('structures:setState', (_e, id: number, state: unknown) => {
@@ -234,7 +234,8 @@ function registerIpc() {
   ipcMain.handle('harvester:setResource', (_e, id: number, res) => store.setHarvesterResource(id, res))
   ipcMain.handle('harvester:history', (_e, id: number) => store.resourceHistory(id))
   ipcMain.handle('harvester:target', (_e, res) => store.resourceTarget(res))
-  ipcMain.handle('harvester:empty', (_e, id: number, amount: number) => store.emptyHopper(id, amount))
+  ipcMain.handle('harvester:empty', (_e, id: number, r: { surplusMaint: number | null; surplusPower: number | null; extractionRate: number | null }) => store.emptyHopper(id, r))
+  ipcMain.handle('structures:packUp', (_e, id: number, collected: number | null) => store.packUp(id, collected))
   ipcMain.handle('harvester:log', (_e, id: number) => store.hopperLog(id))
   ipcMain.handle('unmatched:link', (_e, key: string, itemId: number) => store.linkAlias(key, itemId))
   ipcMain.handle('aliases:list', (_e, itemId?: number) => store.linkedNames(itemId))

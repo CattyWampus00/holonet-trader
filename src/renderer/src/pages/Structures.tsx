@@ -41,6 +41,7 @@ export default function Structures({ version, characters, onChange }: Props) {
   const [reading, setReading] = useState<Structure | null>(null)
   const [choosing, setChoosing] = useState<Structure | null>(null)
   const [emptying, setEmptying] = useState<Structure | null>(null)
+  const [packingOne, setPackingOne] = useState<Structure | null>(null)
   const [notice, setNotice] = useState('')
   const [transferring, setTransferring] = useState<Structure | null>(null)
   /** Shown in the structure form when it was opened from a Construction Complete mail. */
@@ -91,6 +92,7 @@ export default function Structures({ version, characters, onChange }: Props) {
 
   const changeState = async (s: Structure, state: StructureState) => {
     if (!lotsOk(list, { character: s.character, lots: s.lots, state }, s.id)) return
+    if (state === 'packed' && s.kind === 'harvester' && s.resource) { setPackingOne(s); return }
     if (state === 'packed' && (s.resource || s.planet)) {
       const ends = [s.resource && `its resource ${s.resource.name} ends (kept in its Resource history)`, s.planet && `its planet (${s.planet}) clears`].filter(Boolean).join(' and ')
       if (!confirm(`Pack up ${s.name}? ${ends[0]!.toUpperCase()}${ends.slice(1)}. It moves to Deeds.`)) return
@@ -289,7 +291,9 @@ export default function Structures({ version, characters, onChange }: Props) {
                   </td>
                   <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                     {g.setId != null && <>
-                      <button className="btn ghost" title="Place the set on a new planet and resource" onClick={() => setSpawning(g)}>New spawn</button>{' '}
+                      {g.members.some((m) => m.kind === 'harvester') && (
+                        <><button className="btn ghost" title="Place the set on a new planet and resource" onClick={() => setSpawning(g)}>New spawn</button>{' '}</>
+                      )}
                       {live.length > 0 && <>
                         <button className="btn ghost" title="One round of readings for every placed structure in the set" onClick={() => setReadingSet(g)}>Readings</button>{' '}
                         <button className="btn ghost" title="Pack up every placed structure in the set" onClick={() => setPacking(g)}>Pack up</button>{' '}
@@ -382,8 +386,8 @@ export default function Structures({ version, characters, onChange }: Props) {
         <PackUpSetModal
           group={packing}
           onClose={() => setPacking(null)}
-          onSave={async (archiveItemIds) => {
-            const n = await api.packUpSet(packing.setId!)
+          onSave={async (archiveItemIds, totals) => {
+            const n = await api.packUpSet(packing.setId!, totals)
             for (const id of archiveItemIds) await api.setArchived(id, true)
             setPacking(null)
             setNotice(`Packed up ${n} in ${packing.name}. They are under Deeds.`)
@@ -479,10 +483,22 @@ export default function Structures({ version, characters, onChange }: Props) {
         <EmptyModal
           structure={emptying}
           onClose={() => setEmptying(null)}
-          onSave={async (amount) => {
-            const r = await api.emptyHopper(emptying.id, amount)
+          onSave={async (r) => {
+            await api.emptyHopper(emptying.id, r)
             setEmptying(null)
-            setNotice(`Added ${credits(amount)} units to ${r.itemName}${r.created ? ' (new inventory item)' : ''}.`)
+            setNotice(`Emptied ${emptying.name}. Its hopper reads 0% and the countdowns restart.`)
+            onChange()
+          }}
+        />
+      )}
+      {packingOne && packingOne.resource && (
+        <PackUpOneModal
+          structure={packingOne}
+          onClose={() => setPackingOne(null)}
+          onSave={async (total) => {
+            const r = await api.packUp(packingOne.id, total)
+            setPackingOne(null)
+            setNotice(r ? `Packed up ${packingOne.name}. Added ${credits(total!)} units to ${r.itemName}${r.created ? ' (new inventory item)' : ''}.` : `Packed up ${packingOne.name}. It is under Deeds.`)
             onChange()
           }}
         />
@@ -868,7 +884,7 @@ function ResourceModal({ structure, onClose, onSave }: {
         <NumField label="Concentration % (Operate panel bar)" value={conc} onChange={(v) => setConc(v == null ? null : Math.min(100, v))} />
         {target && (
           <p className="muted" style={{ margin: '10px 0 0' }}>
-            Hopper empties go to <b>{target.itemName}</b>{target.itemId == null ? ' (a new inventory item)' : ' (already in inventory)'}.
+            What you collect goes to <b>{target.itemName}</b>{target.itemId == null ? ' (a new inventory item)' : ' (already in inventory)'} when you pack up.
           </p>
         )}
         {switching && oldItem?.itemId != null && (
@@ -899,33 +915,66 @@ function ResourceModal({ structure, onClose, onSave }: {
   )
 }
 
-/** Put what was collected from the hopper into inventory. */
-function EmptyModal({ structure, onClose, onSave }: { structure: Structure; onClose: () => void; onSave: (amount: number) => void }) {
-  const res = structure.resource!
-  const [amount, setAmount] = useState<number | null>(null)
-  const [target, setTarget] = useState<{ itemId: number | null; itemName: string } | null>(null)
-  const [log, setLog] = useState<{ ts: number; resource: string; amount: number }[]>([])
-  useEffect(() => { api.resourceTarget(res).then(setTarget) }, [res])
-  useEffect(() => { api.hopperLog(structure.id).then(setLog) }, [structure.id])
+/** Empty a hopper: it reads 0% from now. What you can see is saved so the countdowns restart. Nothing goes to inventory. */
+function EmptyModal({ structure, onClose, onSave }: { structure: Structure; onClose: () => void; onSave: (r: { surplusMaint: number | null; surplusPower: number | null; extractionRate: number | null }) => void }) {
+  const [maint, setMaint] = useState<number | null>(null)
+  const [power, setPower] = useState<number | null>(null)
+  const [rate, setRate] = useState<number | null>(null)
   return (
     <div className="modal-back" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <h2>Empty hopper: {structure.name}</h2>
         <p className="muted" style={{ margin: 0 }}>
-          {res.name} ({res.type}) goes into <b>{target?.itemName ?? '…'}</b>{target && target.itemId == null ? ', a new inventory item' : ''}.
+          The hopper goes back to 0% and its countdowns restart. Fill in what you see now so they use the new numbers;
+          leave a box empty to keep the last one. You count what you collected once, when you pack up.
         </p>
-        <NumField label="Units collected" value={amount} step="1" onChange={(v) => setAmount(v == null ? null : Math.floor(v))} />
+        <NumField label="Maintenance Pool (Structure Status)" value={maint} onChange={setMaint} />
+        {usesPower(structure.kind) && <NumField label="Power Reserves (Structure Status)" value={power} onChange={setPower} />}
+        <NumField label="Actual rate, units a minute (Operate panel, while running)" value={rate} onChange={setRate} />
+        <div className="row" style={{ marginTop: 16, justifyContent: 'flex-end' }}>
+          <button className="btn ghost" onClick={onClose}>Cancel</button>
+          <button className="btn" onClick={() => onSave({ surplusMaint: maint, surplusPower: power, extractionRate: rate })}>Empty hopper</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** Pack up one harvester: ask the total it collected this spawn (optional) before its resource ends. */
+function PackUpOneModal({ structure, onClose, onSave }: { structure: Structure; onClose: () => void; onSave: (total: number | null) => Promise<void> }) {
+  const res = structure.resource!
+  const [total, setTotal] = useState<number | null>(null)
+  const [target, setTarget] = useState<{ itemId: number | null; itemName: string } | null>(null)
+  const [log, setLog] = useState<{ ts: number; resource: string; amount: number }[]>([])
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => { api.resourceTarget(res).then(setTarget) }, [res])
+  useEffect(() => { api.hopperLog(structure.id).then(setLog) }, [structure.id])
+  const save = async () => {
+    setBusy(true)
+    try { await onSave(total) } catch (e) { setError(ipcMessage(e)); setBusy(false) }
+  }
+  return (
+    <div className="modal-back" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <h2>Pack up: {structure.name}</h2>
+        <p className="muted" style={{ margin: 0 }}>
+          Its resource {res.name} ends (kept in its Resource history){structure.planet ? `, its planet (${structure.planet}) clears` : ''} and it moves to Deeds.
+          The total you collected goes into <b>{target?.itemName ?? '…'}</b>{target && target.itemId == null ? ', a new inventory item' : ''}.
+        </p>
+        <NumField label="Total collected this spawn (units, optional)" value={total} step="1" onChange={(v) => setTotal(v == null ? null : Math.floor(v))} />
         {log.length > 0 && (
           <>
-            <label>Recent empties</label>
+            <label>Recent totals</label>
             {log.slice(0, 5).map((h, i) => (
               <div key={i} className="muted" style={{ fontSize: 12 }}>{day(h.ts)} · {credits(h.amount)} {h.resource}</div>
             ))}
           </>
         )}
+        {error && <div style={{ fontSize: 12, color: 'var(--bad)' }}>{error}</div>}
         <div className="row" style={{ marginTop: 16, justifyContent: 'flex-end' }}>
           <button className="btn ghost" onClick={onClose}>Cancel</button>
-          <button className="btn" disabled={!amount || amount <= 0} onClick={() => onSave(amount!)}>Add to inventory</button>
+          <button className="btn" disabled={busy} onClick={() => void save()}>Pack up</button>
         </div>
       </div>
     </div>
@@ -1084,7 +1133,7 @@ function NewSpawnModal({ group, all, planets, onClose, onSave }: {
           <NumField label="Concentration % (optional; change one harvester later with its Resource button)" value={conc} onChange={(v) => setConc(v == null ? null : Math.min(100, v))} />
           {target && (
             <p className="muted" style={{ margin: '10px 0 0' }}>
-              Hopper empties go to <b>{target.itemName}</b>{target.itemId == null ? ' (a new inventory item)' : ' (already in inventory)'}.
+              What you collect goes to <b>{target.itemName}</b>{target.itemId == null ? ' (a new inventory item)' : ' (already in inventory)'} when you pack up.
             </p>
           )}
         </>}
@@ -1123,8 +1172,10 @@ function NewSpawnModal({ group, all, planets, onClose, onSave }: {
 }
 
 /** Pack up every placed member of a set, with the option to archive the despawned resource in inventory. */
-function PackUpSetModal({ group, onClose, onSave }: { group: SetGroup<Structure>; onClose: () => void; onSave: (archiveItemIds: number[]) => Promise<void> }) {
+function PackUpSetModal({ group, onClose, onSave }: { group: SetGroup<Structure>; onClose: () => void; onSave: (archiveItemIds: number[], totals: Record<number, number>) => Promise<void> }) {
   const live = group.members.filter((m) => usesLots(m.state))
+  const withRes = live.filter((m) => m.kind === 'harvester' && m.resource)
+  const [totals, setTotals] = useState<Record<number, number | null>>({})
   const oldItems = useOldItems(live)
   const [archive, setArchive] = useState<Set<number>>(new Set())
   const [busy, setBusy] = useState(false)
@@ -1132,7 +1183,9 @@ function PackUpSetModal({ group, onClose, onSave }: { group: SetGroup<Structure>
   const save = async () => {
     setBusy(true)
     try {
-      await onSave(oldItems.filter((it) => archive.has(it.itemId)).map((it) => it.itemId))
+      const given: Record<number, number> = {}
+      for (const [id, v] of Object.entries(totals)) if (v != null && v > 0) given[Number(id)] = v
+      await onSave(oldItems.filter((it) => archive.has(it.itemId)).map((it) => it.itemId), given)
     } catch (e) {
       setError(ipcMessage(e))
       setBusy(false)
@@ -1146,6 +1199,20 @@ function PackUpSetModal({ group, onClose, onSave }: { group: SetGroup<Structure>
           Packs up all {live.length} placed. Each harvester's resource ends (it stays in its Resource history) and its
           planet clears. They move to Deeds and use no lots.
         </p>
+        {withRes.length > 0 && (
+          <>
+            <label>Total collected this spawn (units, optional; goes to inventory)</label>
+            <div style={{ maxHeight: 220, overflow: 'auto' }}>
+              {withRes.map((m) => (
+                <div key={m.id} className="row" style={{ gap: 8, alignItems: 'center', marginBottom: 4 }}>
+                  <span style={{ flex: 1, fontSize: 13 }}>{m.name} <span className="muted">· {m.character}</span></span>
+                  <input type="number" step="1" min="0" style={{ width: 110 }} value={totals[m.id] ?? ''}
+                    onChange={(e) => setTotals({ ...totals, [m.id]: e.target.value === '' ? null : Math.floor(Number(e.target.value)) })} />
+                </div>
+              ))}
+            </div>
+          </>
+        )}
         <ArchiveChoices items={oldItems} chosen={archive} setChosen={setArchive} />
         {error && <div style={{ fontSize: 12, color: 'var(--bad)' }}>{error}</div>}
         <div className="row" style={{ marginTop: 16, justifyContent: 'flex-end' }}>

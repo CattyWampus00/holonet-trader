@@ -80,7 +80,7 @@ export interface Api {
   /** Place the chosen members of a set on one planet with one resource. Returns how many were placed. */
   newSpawn(setId: number, input: { planet: string; resource: { name: string; type: string; concentration: number | null } | null; ids: number[] }): Promise<number>
   /** Pack up every placed member of a set. Returns how many. */
-  packUpSet(setId: number): Promise<number>
+  packUpSet(setId: number, totals: Record<number, number>): Promise<number>
   deleteStructure(id: number): Promise<void>
   setStructureState(id: number, state: StructureState): Promise<void>
   addReading(id: number, r: Omit<StructureReading, 'ts'>): Promise<void>
@@ -90,7 +90,8 @@ export interface Api {
   resourceHistory(id: number): Promise<HarvesterResource[]>
   /** Which inventory item a resource's harvest would go to (itemId null = a new item with this name). */
   resourceTarget(res: { name: string; type: string }): Promise<{ itemId: number | null; itemName: string }>
-  emptyHopper(id: number, amount: number): Promise<{ itemId: number; itemName: string; created: boolean }>
+  emptyHopper(id: number, r: { surplusMaint: number | null; surplusPower: number | null; extractionRate: number | null }): Promise<void>
+  packUp(id: number, collected: number | null): Promise<{ itemName: string; created: boolean } | null>
   hopperLog(id: number): Promise<{ ts: number; resource: string; amount: number }[]>
   linkAlias(key: string, itemId: number): Promise<void>
   /** One item's links, or every link when no id is given. */

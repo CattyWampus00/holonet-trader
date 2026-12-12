@@ -46,7 +46,7 @@ Every tab with dates has quick ranges (Today, 7, 30 and 90 days, This year, All 
   - **Add several** adds many of one saved type at once, with names like `- XY4` that continue your own numbering.
   - Packed-up structures move to **Deeds**: their resource ends (kept in history) and their planet clears.
   - Countdowns for maintenance, power and a full hopper, and daily upkeep.
-  - Each harvester's resource history, and **Empty hopper** to move a harvest into inventory.
+  - Each harvester's resource history, **Empty hopper** (resets the hopper to 0% and restarts the countdowns from the numbers you enter), and the total you collected goes into inventory when you **pack up**.
   - Structure mails (maintenance empty, factory run finished, construction complete) update them automatically.
   - **Transfer** records a structure that moves to another character.
 - **Settings:**

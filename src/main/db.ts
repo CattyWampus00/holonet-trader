@@ -601,13 +601,15 @@ export class Store {
   }
 
   /** Pack up every placed member of a set at once (each one ends its resource and clears its planet). Returns how many. */
-  packUpSet(setId: number, ts = Math.floor(Date.now() / 1000)): number {
+  packUpSet(setId: number, totals: Record<number, number> = {}, ts = Math.floor(Date.now() / 1000)): number {
     const ids = (this.db.prepare('SELECT id FROM structures WHERE set_id=?').all(setId) as { id: number }[]).map((r) => r.id)
     let n = 0
     this.transaction(() => {
       for (const id of ids) {
         const cur = this.db.prepare('SELECT state FROM structure_states WHERE structure_id=? ORDER BY ts DESC, id DESC LIMIT 1').get(id) as { state: string } | undefined
         if (cur?.state === 'packed') continue
+        const total = totals[id]
+        if (total && total > 0) this.collectHarvest(id, total, ts) // before packing: it ends the resource
         this.setStructureState(id, 'packed', ts)
         n++
       }
@@ -709,10 +711,21 @@ export class Store {
   }
 
   /**
-   * Empty a harvester's hopper: `amount` units of its current resource go into inventory as a "harvest" stock
-   * move (creating the item if needed; an archived item comes back, like any restock). Returns the item used.
+   * Empty a harvester's hopper (owner, 2026-12-12): nothing goes to inventory. The hopper reads 0% from now, and
+   * whatever the player can see (pools, rate) is saved with it, so every countdown restarts from the new numbers.
+   * The units are counted once, at pack up (`collectHarvest`).
    */
-  emptyHopper(structureId: number, amount: number, ts = Math.floor(Date.now() / 1000)): { itemId: number; itemName: string; created: boolean } {
+  emptyHopper(structureId: number, r: { surplusMaint: number | null; surplusPower: number | null; extractionRate: number | null },
+    ts = Math.floor(Date.now() / 1000)): void {
+    this.addReading(structureId, { surplusMaint: r.surplusMaint, surplusPower: r.surplusPower, extractionRate: r.extractionRate, hopperPct: 0 }, ts)
+  }
+
+  /**
+   * The total a harvester collected over a spawn: `amount` units of its current resource go into inventory as a
+   * "harvest" stock move (creating the item if needed; an archived item comes back, like any restock). Done at pack
+   * up, before the resource ends. Returns the item used.
+   */
+  collectHarvest(structureId: number, amount: number, ts = Math.floor(Date.now() / 1000)): { itemId: number; itemName: string; created: boolean } {
     const res = this.currentResource(structureId)
     if (!res) throw new Error('Set the resource this harvester is extracting first.')
     const units = Math.floor(amount)
@@ -723,8 +736,16 @@ export class Store {
       const itemId = target.itemId ?? this.saveItem({ name: target.itemName, onHand: 0, costEach: 0, lowThreshold: null, notes: 'Harvested' })
       this.adjustStock(itemId, units, 'harvest')
       this.db.prepare('INSERT INTO hopper_empties(structure_id,ts,resource,amount,item_id) VALUES(?,?,?,?,?)').run(structureId, ts, res.name, units, itemId)
-      this.addReading(structureId, { surplusMaint: null, surplusPower: null, extractionRate: null, hopperPct: 0 }, ts) // just emptied
       return { itemId, itemName: target.itemName, created }
+    })
+  }
+
+  /** Pack up one structure; for a harvester, `collected` (if given) is its total for the spawn and goes to inventory first. */
+  packUp(id: number, collected?: number | null, ts = Math.floor(Date.now() / 1000)): { itemName: string; created: boolean } | null {
+    return this.transaction(() => {
+      const got = collected && collected > 0 ? this.collectHarvest(id, collected, ts) : null
+      this.setStructureState(id, 'packed', ts)
+      return got ? { itemName: got.itemName, created: got.created } : null
     })
   }
 
