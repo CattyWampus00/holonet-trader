@@ -291,8 +291,12 @@ export default function Structures({ version, characters, onChange }: Props) {
                   </td>
                   <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                     {g.setId != null && <>
+                      {/* Harvesters move to a new spawn; houses, vendors and factories are only placed (when some are packed up). */}
                       {g.members.some((m) => m.kind === 'harvester') && (
                         <><button className="btn ghost" title="Place the set on a new planet and resource" onClick={() => setSpawning(g)}>New spawn</button>{' '}</>
+                      )}
+                      {!g.members.some((m) => m.kind === 'harvester') && g.members.some((m) => !usesLots(m.state)) && (
+                        <><button className="btn ghost" title="Place the packed-up ones on a planet" onClick={() => setSpawning(g)}>Place</button>{' '}</>
                       )}
                       {live.length > 0 && <>
                         <button className="btn ghost" title="One round of readings for every placed structure in the set" onClick={() => setReadingSet(g)}>Readings</button>{' '}
@@ -1119,7 +1123,7 @@ function NewSpawnModal({ group, all, planets, onClose, onSave }: {
   return (
     <div className="modal-back" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxHeight: '90vh', overflowY: 'auto' }}>
-        <h2>New spawn: {group.name}</h2>
+        <h2>{members.some((m) => m.kind === 'harvester') ? 'New spawn' : 'Place'}: {group.name}</h2>
         <label>Planet</label>
         <input list="spawn-planets" value={planet} onChange={(e) => setPlanet(e.target.value)} autoFocus />
         <datalist id="spawn-planets">{planets.map((p) => <option key={p} value={p} />)}</datalist>
