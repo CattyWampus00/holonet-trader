@@ -116,16 +116,20 @@ export default function Dashboard({ version, items, settings, characters, onChan
         </div>
       )}
       {closing != null && <CloseYearModal year={closing} onClose={() => setClosing(null)} onDone={onChange} />}
-      {low.length > 0 && (
-        <div className="banner bad">
-          <b>Restock needed</b> <span className="muted">({low.length} items, number on hand)</span>
+      {/* Two boxes: nothing left (red), and running low but still in stock (amber). */}
+      {([
+        { title: 'Out of stock', tone: 'banner bad', note: 'none on hand', list: low.filter((i) => i.onHand <= 0) },
+        { title: 'Low stock warning', tone: 'banner', note: 'number on hand', list: low.filter((i) => i.onHand > 0) }
+      ]).filter((g) => g.list.length > 0).map((g) => (
+        <div key={g.title} className={g.tone}>
+          <b>{g.title}</b> <span className="muted">({g.list.length} {g.list.length === 1 ? 'item' : 'items'}, {g.note})</span>
           <ul className="restock-grid">
-            {[...low].sort((a, b) => a.name.localeCompare(b.name)).map((i) => (
-              <li key={i.id}><span>{i.name}</span><b style={{ color: i.onHand === 0 ? 'var(--bad)' : 'var(--warn)' }}>{i.onHand}</b></li>
+            {[...g.list].sort((x, y) => x.name.localeCompare(y.name)).map((i) => (
+              <li key={i.id}><span>{i.name}</span><b style={{ color: i.onHand <= 0 ? 'var(--bad)' : 'var(--warn)' }}>{i.onHand}</b></li>
             ))}
           </ul>
         </div>
-      )}
+      ))}
       {bankPaying.length > 0 && (
         <div className="banner bad row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap', gap: 12 }}>
           <span>

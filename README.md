@@ -26,7 +26,7 @@ Every tab with dates has quick ranges (Today, 7, 30 and 90 days, This year, All 
 - **Dashboard:**
   - Revenue, sales, average sale, money spent on purchases, net after purchases, and the value of your stock.
   - A revenue-per-day chart, top items, and totals by character and by vendor.
-  - **Restock needed:** low and empty items in an A-Z grid. Red means none left.
+  - **Out of stock** (red) and **Low stock warning** (amber): empty items and items running low, each in its own A-Z grid.
   - **Needs attention:** structures that run out of maintenance or power, or whose hopper fills, in the next 14 hours.
   - **Vendor empty** notices from your mail, which you can dismiss.
 - **Sales Log:** every sale and purchase, with search, a type filter and CSV export.
